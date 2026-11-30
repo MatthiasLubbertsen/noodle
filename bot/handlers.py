@@ -122,9 +122,14 @@ def _should_respond(event: dict):
             return False, None, None, False
         return True, _clean_text(text), thread_ts, True
 
-    # keep talking inside threads noodle has joined, even without a mention
+    # inside threads noodle has joined, a message without a mention is only answered when the
+    # gate says it makes sense (a continuation of what noodle just said), not every time.
+    # no channel cooldown here: this is a live conversation noodle is already part of.
     if thread_ts and thread_ts in state.PARTICIPATING_THREADS:
-        return True, _clean_text(text), thread_ts, True
+        if should_reply_unprompted(text, conv_key(event)):
+            logger.info("gate allowed a reply in joined thread %s", thread_ts)
+            return True, _clean_text(text), thread_ts, True
+        return False, None, None, False
 
     # allowed channels, no mention: let the gate decide if we should chime in,
     # but not more than once per UNPROMPTED_COOLDOWN_SECONDS in the same

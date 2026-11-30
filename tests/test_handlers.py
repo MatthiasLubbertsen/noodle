@@ -3,6 +3,7 @@ to tests/fake_slack.py, only the model (ask_noodle) is stubbed."""
 import logging
 import tempfile
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -124,11 +125,26 @@ class Channels(HandlerTestCase):
             self.send(user="UOTHER", channel="C999", text="noodle?")
             self.assertTrue(wait_for(self.fake.posted))
 
-    def test_reply_to_a_thread_noodle_is_in_is_answered_without_a_mention(self):
+    def test_reply_to_a_thread_noodle_is_in_is_answered_when_the_gate_says_so(self):
         state.PARTICIPATING_THREADS.add("1700.5")
-        self.send(user="UOTHER", channel="C999", text="and then?", thread_ts="1700.5")
-        self.assertTrue(wait_for(self.fake.posted))
+        with mock.patch.object(handlers, "should_reply_unprompted", return_value=True):
+            self.send(user="UOTHER", channel="C999", text="and then?", thread_ts="1700.5")
+            self.assertTrue(wait_for(self.fake.posted))
         self.assertEqual(self.fake.posted()[0], ("C999", "hello there", "1700.5"))
+        self.assertTrue(self.asked[0][2]["persist"])
+
+    def test_reply_to_a_thread_noodle_is_in_stays_quiet_when_the_gate_says_no(self):
+        state.PARTICIPATING_THREADS.add("1700.8")
+        self.send(user="UOTHER", channel="C999", text="oki doki", thread_ts="1700.8")
+        self.assertTrue(self.quiet())
+        self.gate.assert_called_once()
+
+    def test_joined_thread_skips_the_channel_cooldown(self):
+        state.PARTICIPATING_THREADS.add("1700.9")
+        state.LAST_UNPROMPTED_REPLY[CHAN] = time.time()  # a cooldown is running in this channel
+        with mock.patch.object(handlers, "should_reply_unprompted", return_value=True):
+            self.send(user="UOTHER", channel=CHAN, text="and then?", thread_ts="1700.9")
+            self.assertTrue(wait_for(self.fake.posted))
 
     def test_reply_in_a_thread_noodle_is_not_in_is_not_answered(self):
         self.send(user="UOTHER", channel=CHAN, text="lol", thread_ts="1700.6")
