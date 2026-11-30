@@ -5,6 +5,7 @@ import sqlite3
 import threading
 
 import config
+from bot import embed_queue
 from bot.embeddings import embed_text
 from bot.tz import AMSTERDAM_TZ
 
@@ -52,6 +53,7 @@ def append_message(
     created_at: str | None = None,
     permalink: str | None = None,
     require_embedding: bool = False,
+    embedding: list[float] | None = None,
 ) -> None:
     """persist one turn (and its embedding, if that succeeds).
 
@@ -72,6 +74,13 @@ def append_message(
     skipping it forever (a stored permalink is what the dedup check above
     keys on). never raises - a storage or embedding hiccup shouldn't break
     chat.
+
+    whichever way the embedding fails, the work is handed to bot/embed_queue.py
+    rather than dropped: a NULL-embedding row is queued to be filled in, and a
+    require_embedding row is queued whole (text and all) to be inserted once
+    the provider is back. embedding= passes a vector that's already been
+    computed - that's the queue worker coming back around, so nothing in that
+    path re-queues itself.
     """
     if not content:
         return
@@ -87,28 +96,84 @@ def append_message(
     except Exception:  # noqa: BLE001
         logger.exception("failed to check for a duplicate permalink")
 
-    embedding = embed_text(content)
+    from_queue = embedding is not None  # already embedded = the queue worker coming back
+    if embedding is None:
+        embedding = embed_text(content)
+    timestamp = created_at or datetime.datetime.now(AMSTERDAM_TZ).isoformat()
     if embedding is None and require_embedding:
         logger.warning(
-            "skipping persist (embedding failed) for conv_key=%s - safe to retry later",
-            conv_key,
+            "embedding failed for conv_key=%s - queued whole, nothing stored yet", conv_key
         )
+        if not from_queue:
+            embed_queue.queue_insert(
+                {
+                    "conv_key": conv_key,
+                    "kind": kind,
+                    "role": role,
+                    "content": content,
+                    "user_id": user_id,
+                    "created_at": timestamp,
+                    "permalink": permalink,
+                }
+            )
         return
     embedding_json = json.dumps(embedding) if embedding is not None else None
-    timestamp = created_at or datetime.datetime.now(AMSTERDAM_TZ).isoformat()
     try:
         conn = sqlite3.connect(config.MEMORY_DB_PATH)
         try:
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO messages (conv_key, kind, role, content, user_id, embedding, created_at, permalink) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (conv_key, kind, role, content, user_id, embedding_json, timestamp, permalink),
             )
             conn.commit()
+            row_id = cur.lastrowid
         finally:
             conn.close()
     except Exception:  # noqa: BLE001
         logger.exception("failed to persist message (conv_key=%s role=%s)", conv_key, role)
+        return
+    if embedding is None and not from_queue:
+        # stored, but unsearchable until the embedding lands - queue the column fill-in
+        embed_queue.queue_row(row_id, content)
+
+
+def store_embedding(row_id: int, embedding: list[float]) -> bool:
+    """fill in one row's embedding after the fact - bot/embed_queue.py draining
+    what the provider couldn't do at the time. False if the row is gone (it was
+    deleted while the queue waited), so the queue can stop carrying it."""
+    try:
+        conn = sqlite3.connect(config.MEMORY_DB_PATH)
+        try:
+            cur = conn.execute(
+                "UPDATE messages SET embedding = ? WHERE id = ?", (json.dumps(embedding), row_id)
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        logger.exception("failed to store a backfilled embedding (id=%s)", row_id)
+        return False
+
+
+def rows_missing_embedding(content: str) -> list[int]:
+    """ids of the rows with this exact content and no embedding yet - how
+    replace_content() finds what to queue after a failed re-embed."""
+    try:
+        conn = sqlite3.connect(config.MEMORY_DB_PATH)
+        try:
+            return [
+                row[0]
+                for row in conn.execute(
+                    "SELECT id FROM messages WHERE content = ? AND embedding IS NULL", (content,)
+                )
+            ]
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        logger.exception("failed to look up rows missing an embedding")
+        return []
 
 
 def delete_kind(kind: str) -> int:
@@ -152,9 +217,15 @@ def replace_content(old: str, new: str) -> int:
             (new, json.dumps(embedding) if embedding else None, old),
         )
         conn.commit()
-        return cur.rowcount
+        changed = cur.rowcount
     finally:
         conn.close()
+    if changed and embedding is None:
+        # the new text is stored but unsearchable; queue the re-embed instead of
+        # leaving the edited row dead until someone edits it again
+        for row_id in rows_missing_embedding(new):
+            embed_queue.queue_row(row_id, new)
+    return changed
 
 
 def set_created_at(permalink: str, created_at: str) -> int:

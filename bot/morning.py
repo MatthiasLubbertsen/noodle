@@ -3,14 +3,12 @@ import re
 
 import datetime
 
-import config
-from bot import state
+from bot import greeting, phrasebook
 from bot.almanac import fun_holidays_today
 from bot.holidays import today_nl
 from bot.interests import is_avoided
 from bot.news import unread_articles
 from bot.oneshot import complete, remember_facts
-from bot.slack_text import _clean_reply
 from bot.tz import AMSTERDAM_TZ
 from bot.weather import morning_weather_facts
 
@@ -39,6 +37,15 @@ def _greeting_word(now: datetime.datetime | None = None) -> str:
     return "hey" if part == "night" else f"good {part}"
 
 
+def opener(now: datetime.datetime | None = None) -> str:
+    """the greeting line itself, written without the model: matthias's own
+    greeting api picks one out of ~2800 (see bot/greeting.py), and if that's
+    unreachable too it's the plain local word. so the morning dm always has a
+    real greeting to open with, however much else is down."""
+    now = now or datetime.datetime.now(AMSTERDAM_TZ)
+    return greeting.fetch(now) or f"{_greeting_word(now)}!"
+
+
 def build_greeting_message() -> str:
     """good morning + today's silly/named day, if any. ONE tiny message - no news."""
     holidays = fun_holidays_today()
@@ -50,11 +57,13 @@ def build_greeting_message() -> str:
     dutch_holiday = today_nl()
     facts += "\ndutch holiday today: " + (dutch_holiday or "none")
     now = datetime.datetime.now(AMSTERDAM_TZ)
+    line = opener(now)
     prompt = (
         f"it's {now.strftime('%H:%M')} ({_day_part(now)}) and matthias just came online for the "
         "first time today (or it's his usual time to hear from you). write ONE short greeting "
         "message in your own voice, 1-2 sentences, not a report, that fits this time of day: "
-        f"say \"{_greeting_word(now)}\" or similar, and NEVER say morning unless it is "
+        f"open with exactly \"{line}\" and keep those words as they are - that's today's "
+        "greeting and it already fits the hour. NEVER say morning unless it is "
         "actually morning. mention if today has a silly/named day (skip it if there isn't "
         "one, don't say 'no special day' or anything like that). a dutch holiday "
         "matters more than a silly day, so lead with it if the facts list one, and say "
@@ -65,24 +74,16 @@ def build_greeting_message() -> str:
         "nothing else - no news, no extra facts, keep it tiny.\n\n"
         f"facts:\n{facts}"
     )
-    try:
-        resp = state.client.chat.completions.create(
-            model=config.MODEL,
-            messages=[
-                {"role": "system", "content": state.SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.9,
-            max_tokens=120,
-        )
-        text = _clean_reply(resp.choices[0].message.content or "")
-        if is_avoided(text):  # safety net: the model mentioned something he avoids anyway
-            logger.warning("greeting mentioned an avoided topic, using the plain greeting")
-            return f"{_greeting_word()}!"
-        return text or f"{_greeting_word()}!"
-    except Exception:  # noqa: BLE001
-        logger.exception("failed to build morning greeting message")
-        return f"{_greeting_word()}! (i had trouble putting today's update together, sorry)"
+    text = complete(prompt, max_tokens=120)
+    if text and is_avoided(text):  # safety net: the model mentioned something he avoids anyway
+        logger.warning("greeting mentioned an avoided topic, using the plain greeting")
+        return line
+    if not text:
+        # the model is down and its retries are spent (bot/oneshot.py): he still gets a
+        # proper greeting, plus one short clause about why it's a bare one today
+        logger.warning("no greeting from the model, assembling one instead")
+        return phrasebook.greeting(line)
+    return text
 
 
 def build_news_message() -> str | None:
@@ -101,8 +102,10 @@ def build_news_message() -> str | None:
         "use ONLY these facts.\n\nfacts:\n" + facts,
         max_tokens=300,
     )
-    if text:
-        text = _without_greeting(text)
+    if text is None:
+        # down, not just sloppy: say so once and hand over the articles themselves
+        return phrasebook.with_facts("the news", facts)
+    text = _without_greeting(text)
     if text and all(a["link"] in text for a in articles[:5]):
         return text
     return "new hack club news:\n" + facts
@@ -125,7 +128,8 @@ def build_weather_message() -> str | None:
         "use ONLY these facts.\n\nfacts:\n" + facts,
         max_tokens=200,
     )
-    if text:
-        # one paragraph = one slack message (blank lines would split it into several)
-        text = re.sub(r"\n\s*\n", " ", _without_greeting(text))
+    if text is None:
+        return phrasebook.with_facts("today's weather", facts)
+    # one paragraph = one slack message (blank lines would split it into several)
+    text = re.sub(r"\n\s*\n", " ", _without_greeting(text))
     return text or "weather today:\n" + facts

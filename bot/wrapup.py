@@ -1,7 +1,7 @@
 import logging
 
 import config
-from bot import github, lastfm
+from bot import github, lastfm, phrasebook
 from bot.oneshot import complete, remember_facts
 from bot.stats import average_fact, messages_sent_today
 
@@ -42,4 +42,8 @@ def build_wrapup_message() -> str | None:
         "facts:\n" + "\n".join(facts),
         max_tokens=200,
     )
-    return text or "end of day wrap-up:\n" + "\n".join(f"- {f}" for f in facts)
+    if text:
+        return text
+    # the model is out (retries spent, see bot/oneshot.py) - the numbers are the
+    # point of this message, so they still go out, with a short line around them
+    return phrasebook.with_facts("today by the numbers", "\n".join(f"- {f}" for f in facts))

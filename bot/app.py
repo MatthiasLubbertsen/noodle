@@ -8,6 +8,7 @@ from slack_bolt.adapter.socket_mode import SocketModeHandler
 import config
 from bot import state
 from bot.channels import ensure_joined
+from bot.embed_queue import start_worker as start_embed_queue
 from bot.handlers import handle_message
 from bot.history_store import init_db, load_history
 from bot.log import setup_logging
@@ -41,6 +42,8 @@ def build_app() -> App:
     # survive a restart
     init_db()
     init_reminders_table()
+    # backfill any embeddings the ai endpoint was too down to do earlier
+    start_embed_queue()
     dm_key = dm_conv_key()
     dm_history = load_history(dm_key)
     trim_memory(dm_history)
