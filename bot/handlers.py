@@ -102,7 +102,7 @@ def _should_respond(event: dict):
     # "shut up noodle" from matthias: go quiet here. checked before the mention/gate logic,
     # since the phrase itself names noodle. see bot/mute.py.
     place = thread_ts or channel
-    if user == config.USER_ID and mute.is_stop(text):
+    if user == config.USER_ID and (mute.is_stop(text) or mute.stop_by_model(text)):
         mute.silence(channel, thread_ts)
         return False, None, None, False
     if _mention_in_text(text):

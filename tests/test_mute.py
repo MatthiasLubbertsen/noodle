@@ -19,9 +19,10 @@ class IsStop(unittest.TestCase):
             "shut up noodle",
             "Shut up, Noodle.",
             "noodle shut up",
-            "shut the fuck up noodle",
+            "shut the heck up noodle",
             "sybau noodle",
-            "shut yo bitch ass up noodle",
+            "shut your mouth up noodle",
+            "shut yo rude ass up noodle",
             "shut your ass up noodle",
             "stfu noodle",
             "please leave the thread noodle",
@@ -37,6 +38,29 @@ class IsStop(unittest.TestCase):
     def test_plain_mentions_and_questions_are_not_stops(self):
         self.assertFalse(mute.is_stop("noodle, what's the weather"))
         self.assertFalse(mute.is_stop(""))
+
+
+class StopByModel(unittest.TestCase):
+    def setUp(self):
+        state.MENTION_IDS = {BOT}
+
+    def test_only_messages_naming_noodle_reach_the_model(self):
+        with mock.patch.object(mute, "ask_jev", return_value=0.99) as jev:
+            self.assertFalse(mute.stop_by_model("be quiet already"))
+            self.assertFalse(mute.stop_by_model("shut up bob"))
+            jev.assert_not_called()
+            self.assertTrue(mute.stop_by_model("be quiet noodle"))
+            jev.assert_called_once()
+
+    def test_the_model_decides_by_its_probability(self):
+        with mock.patch.object(mute, "ask_jev", return_value=0.9):
+            self.assertTrue(mute.stop_by_model("go away noodle"))
+        with mock.patch.object(mute, "ask_jev", return_value=0.3):
+            self.assertFalse(mute.stop_by_model("noodle what's a good pasta"))
+
+    def test_a_failed_check_means_noodle_keeps_talking(self):
+        with mock.patch.object(mute, "ask_jev", return_value=None):
+            self.assertFalse(mute.stop_by_model("be quiet noodle"))
 
 
 class Persistence(unittest.TestCase):

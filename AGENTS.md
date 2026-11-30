@@ -166,10 +166,11 @@ no nested `noodle/noodle` folder.
     tracked in `state.LAST_UNPROMPTED_REPLY`. mentions and joined threads
     bypass this cooldown entirely.
 - **shut up noodle.** matthias (only him) can say "shut up noodle", "sybau noodle", "stfu noodle" or
-  "please leave the thread noodle" (the phrase must name noodle, by word or @handle). in a thread noodle leaves it
+  "please leave the thread noodle" (any "shut ... up" wording counts; the message must name noodle, by word or @handle). in a thread noodle leaves it
   (out of `PARTICIPATING_THREADS`) and mutes it; top-level, it mutes the channel's unprompted chimes. muted places
   ignore everything except a real `@noodle` mention, which un-mutes them: a plain word "noodle" does not. noodle
-  stays silent when told to shut up. the list is `data/muted.json`, so it survives restarts (`bot/mute.py`).
+  stays silent when told to shut up. other wordings ("be quiet noodle") go to a jev yes/no check, but only for
+  messages that name noodle. the list is `data/muted.json`, so it survives restarts (`bot/mute.py`).
 - when replying inside a thread, noodle posts into that thread
   (`thread_ts`), so conversations stay grouped.
 - allowed channels come from `ALLOWED_CHANNELS` in `.env` (comma separated).

@@ -1,13 +1,15 @@
 """"shut up noodle": go quiet in a thread or channel until someone pings the @noodle handle.
 
-matthias says it (or "sybau noodle", "please leave the thread noodle"), noodle drops the thread
-from the ones it keeps answering and mutes that place: no joined-thread replies, no unprompted
-gate chimes, and a plain word "noodle" doesn't count either. only a real @noodle mention clears
-the mute again. a top-level "shut up" mutes the whole channel (its top-level messages), a
-"shut up" inside a thread mutes just that thread. the list is persisted, so a deploy doesn't
-un-mute it.
+matthias says it, noodle drops the thread from the ones it keeps answering and mutes that place:
+no joined-thread replies, no unprompted gate chimes, and a plain word "noodle" doesn't count either.
+only a real @noodle mention clears the mute again. a top-level stop mutes the whole channel (its
+top-level messages), a stop inside a thread mutes just that thread. the list is persisted, so a
+deploy doesn't un-mute it.
 
-only matthias can silence noodle: a stranger saying "shut up noodle" is just a message.
+two ways to recognise a stop, both only for matthias and only when the message names noodle:
+  - a pattern for the usual phrasings (shut up, sybau, stfu, leave the thread), free and instant
+  - a jev yes/no check for everything else ("be quiet noodle"), which only runs on messages
+    that name noodle, so an ordinary "shut up" aimed at a person never costs a call.
 """
 import json
 import logging
@@ -16,30 +18,50 @@ import threading
 
 import config
 from bot import state
+from bot.gate import ask_jev
 from bot.slack_text import _mention_in_text
 
 logger = logging.getLogger("noodle")
 
+# "shut up" with up to three words in between covers "shut the heck up", "shut your mouth up"
+# and the like without spelling out any of them.
 _STOP = re.compile(
-    r"\b(?:"
-    r"shut\s+(?:the\s+)?(?:fuck\s+)?up"
-    r"|shut\s+(?:yo|your|ur)\s+(?:bitch\s+)?ass\s+up"
-    r"|sybau"
-    r"|stfu"
-    r"|leave\s+(?:the|this)\s+thread"
-    r")\b",
+    r"\b(?:shut(?:\s+\w+){0,3}\s+up|sybau|stfu|leave\s+(?:the|this)\s+thread)\b",
     re.IGNORECASE,
 )
 _NAMED = re.compile(r"\bnoodle\b", re.IGNORECASE)
 _LOCK = threading.Lock()
 
+STOP_INSTRUCTIONS = (
+    "the state is one slack message from matthias, in a conversation the assistant 'noodle' is "
+    "part of. is he telling noodle itself to stop talking, go quiet or leave the conversation? "
+    "say yes only when the message is aimed at noodle and asks it to stop or be quiet, in any "
+    "wording (e.g. 'be quiet noodle', 'go away noodle', 'you can leave this thread noodle'). "
+    "say no if he is talking about noodle, asking it something, telling a person (not noodle) to "
+    "stop, quoting someone, or joking. default to no."
+)
+STOP_THRESHOLD = 0.6
+
+
+def names_noodle(text: str) -> bool:
+    return bool(_NAMED.search(text or "")) or _mention_in_text(text or "")
+
 
 def is_stop(text: str) -> bool:
-    """a shut-up phrase aimed at noodle: the phrase AND the name (the word or the @handle).
+    """a stop phrase aimed at noodle: the pattern AND the name (the word or the @handle).
     "shut up" on its own is about someone else, so it doesn't count."""
-    if not text or not _STOP.search(text):
+    return bool(text) and bool(_STOP.search(text)) and names_noodle(text)
+
+
+def stop_by_model(text: str) -> bool:
+    """jev's read of a stop in other wording. only called for messages that name noodle, so the
+    model never gets a say on anything else. any failure means no (noodle keeps talking)."""
+    text = (text or "").strip()
+    if not text or not names_noodle(text):
         return False
-    return bool(_NAMED.search(text)) or _mention_in_text(text)
+    detail = " ".join(text.split()[:4])
+    probability = ask_jev(f"new message:\n{text}", STOP_INSTRUCTIONS, detail, STOP_THRESHOLD)
+    return probability is not None and probability > STOP_THRESHOLD
 
 
 def load() -> set:

@@ -47,6 +47,7 @@ class HandlerTestCase(unittest.TestCase):
             mock.patch.object(config, "ALLOW_CHANNEL_WILDCARD", False),
             mock.patch.object(config, "UNPROMPTED_COOLDOWN_SECONDS", 300),
             mock.patch.object(handlers, "should_reply_unprompted", return_value=False),
+            mock.patch.object(handlers.mute, "stop_by_model", return_value=False),
             # never reach the real flaron directory
             mock.patch("bot.directory._get_json", return_value=None),
         ]
@@ -226,6 +227,14 @@ class Silence(HandlerTestCase):
         state.MUTED = mute.load()
         self.send(user="UOTHER", channel=CHAN, text="and then?", thread_ts="1700.7")
         self.assertTrue(self.quiet())
+
+    def test_a_paraphrase_the_model_reads_as_a_stop_also_silences(self):
+        state.PARTICIPATING_THREADS.add("1700.10")
+        with mock.patch.object(handlers.mute, "stop_by_model", return_value=True):
+            self.send(user=ME, channel=CHAN, text="be quiet noodle", thread_ts="1700.10")
+            self.assertTrue(self.quiet())
+        self.assertIn("1700.10", state.MUTED)
+        self.assertNotIn("1700.10", state.PARTICIPATING_THREADS)
 
     def test_dms_are_not_affected_by_the_phrase(self):
         self.send(user=ME, channel=DM, channel_type="im", text="shut up noodle")
