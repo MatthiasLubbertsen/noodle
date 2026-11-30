@@ -6,7 +6,7 @@ from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
 import config
-from bot import state
+from bot import mute, state
 from bot.channels import ensure_joined
 from bot.handlers import handle_message
 from bot.history_store import init_db, load_history
@@ -36,6 +36,7 @@ def build_app() -> App:
     state.app = application
     state.client = client
     state.SYSTEM_PROMPT = load_prompt()
+    state.MUTED = mute.load()
 
     # restore persisted dm history (dms only, for now) so conversations
     # survive a restart

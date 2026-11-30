@@ -6,7 +6,7 @@ import time
 import config
 from openai import APIConnectionError
 
-from bot import fifty_days, matthias_day, state
+from bot import fifty_days, matthias_day, mute, state
 from bot.chunk import chunk_response
 from bot.gate import should_reply_unprompted
 from bot.llm import ask_noodle
@@ -99,6 +99,19 @@ def _should_respond(event: dict):
             return False, None, None, False
         return True, _clean_text(text), thread_ts, True
 
+    # "shut up noodle" from matthias: go quiet here. checked before the mention/gate logic,
+    # since the phrase itself names noodle. see bot/mute.py.
+    place = thread_ts or channel
+    if user == config.USER_ID and (mute.is_stop(text) or mute.stop_by_model(text)):
+        mute.silence(channel, thread_ts)
+        return False, None, None, False
+    if _mention_in_text(text):
+        # only a real @noodle ping brings a muted place back
+        mute.unmute(place)
+    elif place in state.MUTED:
+        logger.info("ignored message in muted %s", place)
+        return False, None, None, False
+
     mentioned = ("noodle" in text.lower()) or _mention_in_text(text)
     if mentioned:
         if (
@@ -109,9 +122,14 @@ def _should_respond(event: dict):
             return False, None, None, False
         return True, _clean_text(text), thread_ts, True
 
-    # keep talking inside threads noodle has joined, even without a mention
+    # inside threads noodle has joined, a message without a mention is only answered when the
+    # gate says it makes sense (a continuation of what noodle just said), not every time.
+    # no channel cooldown here: this is a live conversation noodle is already part of.
     if thread_ts and thread_ts in state.PARTICIPATING_THREADS:
-        return True, _clean_text(text), thread_ts, True
+        if should_reply_unprompted(text, conv_key(event)):
+            logger.info("gate allowed a reply in joined thread %s", thread_ts)
+            return True, _clean_text(text), thread_ts, True
+        return False, None, None, False
 
     # allowed channels, no mention: let the gate decide if we should chime in,
     # but not more than once per UNPROMPTED_COOLDOWN_SECONDS in the same
