@@ -5,7 +5,7 @@ import logging
 from slack_sdk import WebClient
 
 import config
-from bot import state
+from bot import phrasebook, state
 from bot.matthias_day import is_late, recap_date
 from bot.oneshot import complete
 from bot.tz import AMSTERDAM_TZ
@@ -145,4 +145,6 @@ def build_daily_summary(user_id: str, ts: str | None = None) -> str:
         return text
     if count < 0:
         return "i couldn't count the messages, sorry"
-    return f"{count} messages on {weekday.lower()}" if late else f"{count} messages today"
+    # the count is the whole point and it's fine - only the wording around it is missing
+    counted = f"{count} messages on {weekday.lower()}" if late else f"{count} messages today"
+    return f"{counted} - {phrasebook.aside()}"
