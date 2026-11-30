@@ -1,13 +1,15 @@
 """bot/handlers.py end to end against the fake slack web api: a real slack_sdk WebClient posts
 to tests/fake_slack.py, only the model (ask_noodle) is stubbed."""
 import logging
+import tempfile
 import threading
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import config
-from bot import handlers, state
+from bot import handlers, mute, state
 from slack_sdk import WebClient
 from tests.fake_slack import FakeSlack, wait_for
 
@@ -137,6 +139,82 @@ class Channels(HandlerTestCase):
         self.assertTrue(wait_for(self.fake.posted))
         self.assertEqual(self.fake.posted()[0][2], "1700.7")
         self.assertIn("1700.7", state.PARTICIPATING_THREADS)
+
+
+class Silence(HandlerTestCase):
+    """"shut up noodle" mutes the thread (or top-level channel) until someone pings @noodle."""
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = mock.patch.object(config, "MUTED_PATH", Path(tmp.name) / "muted.json")
+        p.start()
+        self.addCleanup(p.stop)
+        state.MUTED = set()
+
+    def test_shut_up_in_a_joined_thread_leaves_it_and_stays_quiet(self):
+        state.PARTICIPATING_THREADS.add("1700.1")
+        self.send(user=ME, channel=CHAN, text="sybau noodle", thread_ts="1700.1")
+        self.assertTrue(self.quiet())
+        self.assertNotIn("1700.1", state.PARTICIPATING_THREADS)
+        self.assertIn("1700.1", state.MUTED)
+
+    def test_leave_the_thread_phrase_works_too(self):
+        self.send(user=ME, channel=CHAN, text="please leave the thread noodle", thread_ts="1700.2")
+        self.assertTrue(self.quiet())
+        self.assertIn("1700.2", state.MUTED)
+
+    def test_plain_noodle_word_does_not_resubscribe_a_muted_thread(self):
+        self.send(user=ME, channel=CHAN, text="shut up noodle", thread_ts="1700.3")
+        self.settle()
+        self.send(user="UOTHER", channel=CHAN, text="noodle, you there?", thread_ts="1700.3")
+        self.send(user="UOTHER", channel=CHAN, text="and then?", thread_ts="1700.3")
+        self.assertTrue(self.quiet())
+        self.assertNotIn("1700.3", state.PARTICIPATING_THREADS)
+
+    def test_at_handle_ping_resubscribes_the_thread(self):
+        self.send(user=ME, channel=CHAN, text="shut up noodle", thread_ts="1700.4")
+        self.settle()
+        self.send(user="UOTHER", channel=CHAN, text=f"<@{BOT}> you back?", thread_ts="1700.4")
+        self.assertTrue(wait_for(self.fake.posted))
+        self.assertEqual(self.fake.posted()[0][0::2], (CHAN, "1700.4"))
+        self.assertNotIn("1700.4", state.MUTED)
+        self.assertIn("1700.4", state.PARTICIPATING_THREADS)
+
+    def test_top_level_shut_up_mutes_the_channels_gate_and_plain_mentions(self):
+        with mock.patch.object(handlers, "should_reply_unprompted", return_value=True) as gate:
+            self.send(user=ME, channel=CHAN, text="shut up noodle")
+            self.settle()
+            self.send(user="UOTHER", channel=CHAN, text="anyone know the wifi password")
+            self.send(user="UOTHER", channel=CHAN, text="noodle, hi")
+            self.assertTrue(self.quiet())
+        gate.assert_not_called()
+
+    def test_at_handle_ping_unmutes_the_channel(self):
+        self.send(user=ME, channel=CHAN, text="shut up noodle")
+        self.settle()
+        self.send(user="UOTHER", channel=CHAN, text=f"<@{BOT}> hello", ts="1700.5")
+        self.assertTrue(wait_for(self.fake.posted))
+        self.assertNotIn(CHAN, state.MUTED)
+
+    def test_only_matthias_can_silence_noodle(self):
+        self.send(user="UOTHER", channel=CHAN, text="shut up noodle", thread_ts="1700.6")
+        self.settle()
+        self.assertEqual(state.MUTED, set())
+
+    def test_shut_up_in_a_muted_thread_survives_a_restart(self):
+        self.send(user=ME, channel=CHAN, text="sybau noodle", thread_ts="1700.7")
+        self.settle()
+        state.MUTED = set()
+        state.MUTED = mute.load()
+        self.send(user="UOTHER", channel=CHAN, text="and then?", thread_ts="1700.7")
+        self.assertTrue(self.quiet())
+
+    def test_dms_are_not_affected_by_the_phrase(self):
+        self.send(user=ME, channel=DM, channel_type="im", text="shut up noodle")
+        self.assertTrue(wait_for(self.fake.posted))
+        self.assertEqual(state.MUTED, set())
 
 
 class Gate(HandlerTestCase):

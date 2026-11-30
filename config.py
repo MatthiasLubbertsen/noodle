@@ -234,4 +234,6 @@ PROACTIVE_STATE_PATH = DATA_DIR / "proactive_state.json"
 MORNING_STATE_PATH = DATA_DIR / "morning_sent.json"
 GAMES_STATE_PATH = DATA_DIR / "games.json"
 MESSAGE_COUNTS_PATH = DATA_DIR / "message_counts.json"
+# threads/channels matthias told noodle to shut up in, see bot/mute.py
+MUTED_PATH = DATA_DIR / "muted.json"
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")

@@ -6,7 +6,7 @@ import time
 import config
 from openai import APIConnectionError
 
-from bot import fifty_days, matthias_day, state
+from bot import fifty_days, matthias_day, mute, state
 from bot.chunk import chunk_response
 from bot.gate import should_reply_unprompted
 from bot.llm import ask_noodle
@@ -98,6 +98,19 @@ def _should_respond(event: dict):
             logger.info("ignored DM from unauthorized user %s", user)
             return False, None, None, False
         return True, _clean_text(text), thread_ts, True
+
+    # "shut up noodle" from matthias: go quiet here. checked before the mention/gate logic,
+    # since the phrase itself names noodle. see bot/mute.py.
+    place = thread_ts or channel
+    if user == config.USER_ID and mute.is_stop(text):
+        mute.silence(channel, thread_ts)
+        return False, None, None, False
+    if _mention_in_text(text):
+        # only a real @noodle ping brings a muted place back
+        mute.unmute(place)
+    elif place in state.MUTED:
+        logger.info("ignored message in muted %s", place)
+        return False, None, None, False
 
     mentioned = ("noodle" in text.lower()) or _mention_in_text(text)
     if mentioned:

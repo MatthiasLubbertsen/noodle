@@ -88,6 +88,7 @@ noodle/
     socket_guard.py       # drops the half-received message slack's socket client passes on at a reconnect, see 4f
     log.py                # logging setup
     netlog.py             # concise "called hcai .../called tool ..." log lines
+    mute.py               # "shut up noodle": mutes a thread/channel until someone pings @noodle, see 2
   tests/                  # unittest suite (`python -m unittest discover -s tests -t .`, needs requirements.txt + `websockets`)
     fake_slack.py         # fake slack: web api over http + the web client's rtm websocket (records calls/frames, can drop, refuse, push)
     test_rtm.py           # bot/rtm.py against fake_slack: connect, ping, typing, reconnect_url, expired session
@@ -164,6 +165,11 @@ no nested `noodle/noodle` folder.
     channel more than once every `UNPROMPTED_COOLDOWN_SECONDS` (default 300s),
     tracked in `state.LAST_UNPROMPTED_REPLY`. mentions and joined threads
     bypass this cooldown entirely.
+- **shut up noodle.** matthias (only him) can say "shut up noodle", "sybau noodle", "stfu noodle" or
+  "please leave the thread noodle" (the phrase must name noodle, by word or @handle). in a thread noodle leaves it
+  (out of `PARTICIPATING_THREADS`) and mutes it; top-level, it mutes the channel's unprompted chimes. muted places
+  ignore everything except a real `@noodle` mention, which un-mutes them: a plain word "noodle" does not. noodle
+  stays silent when told to shut up. the list is `data/muted.json`, so it survives restarts (`bot/mute.py`).
 - when replying inside a thread, noodle posts into that thread
   (`thread_ts`), so conversations stay grouped.
 - allowed channels come from `ALLOWED_CHANNELS` in `.env` (comma separated).
