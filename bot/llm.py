@@ -4,7 +4,7 @@ import logging
 import time
 
 import config
-from bot import features, games, state
+from bot import features, games, progress, state
 from bot.history_store import append_message_async, load_assistant_replies
 from bot.memory import trim_memory
 from bot.netlog import log_hcai
@@ -218,6 +218,24 @@ def ask_noodle(
     user_id: str | None = None,
     origin: dict | None = None,
 ) -> str:
+    """the reply to one message. a reply that needs tools and isn't ready within a few
+    seconds gets an "on it" message first (bot/progress.py, dms and threads only)."""
+    onit = progress.OnIt(origin, user_text or "hello")
+    try:
+        return _ask_noodle(conv_key, user_text, location, persist, user_id, origin, onit)
+    finally:
+        onit.finish()
+
+
+def _ask_noodle(
+    conv_key: str,
+    user_text: str,
+    location: str | None,
+    persist: bool,
+    user_id: str | None,
+    origin: dict | None,
+    onit: "progress.OnIt",
+) -> str:
     user_text = user_text or "hello"
     games.clear_attachment()
     first2 = " ".join(user_text.split()[:2])
@@ -344,6 +362,7 @@ def ask_noodle(
                 ],
             }
         )
+        onit.start(message.content, [tc.function.name for tc in message.tool_calls])
         for tc in message.tool_calls:
             try:
                 args = json.loads(tc.function.arguments or "{}")

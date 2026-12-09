@@ -64,8 +64,8 @@ class JobTests(unittest.TestCase):
             gate.wait(5)
             return "embedding backfill: 3 of 3 row(s) embedded"
 
-        def report(text):
-            sent.append(text)
+        def report(job, summary, ok, took):
+            sent.append(summary)
             done.set()
 
         with mock.patch("bot.maintenance._run_job", side_effect=slow), \
@@ -82,10 +82,26 @@ class JobTests(unittest.TestCase):
         done = threading.Event()
         sent = []
         with mock.patch("bot.maintenance._run_job", side_effect=RuntimeError("boom")), \
-             mock.patch("bot.maintenance._report", side_effect=lambda t: (sent.append(t), done.set())):
+             mock.patch("bot.maintenance._report", side_effect=lambda j, s, ok, t: (sent.append((s, ok)), done.set())):
             maintenance.start("backfill_fifty_days")
             self.assertTrue(done.wait(5))
-        self.assertIn("failed: RuntimeError: boom", sent[0])
+        self.assertIn("failed: RuntimeError: boom", sent[0][0])
+        self.assertFalse(sent[0][1])
+
+    def test_report_is_model_written_with_plain_fallback(self):
+        posted = []
+        with mock.patch("bot.oneshot.complete", return_value="done, 2.4k messages embedded"), \
+             mock.patch("bot.oneshot.remember_facts"), \
+             mock.patch("bot.scheduler._post_dm", side_effect=posted.append):
+            maintenance._report("backfill_embeddings", "embedding backfill: 2400 of 2400 row(s) embedded", True, "")
+        self.assertEqual(posted, ["done, 2.4k messages embedded"])
+        posted.clear()
+        with mock.patch("bot.oneshot.complete", return_value=None) as complete, \
+             mock.patch("bot.oneshot.remember_facts"), \
+             mock.patch("bot.scheduler._post_dm", side_effect=posted.append):
+            maintenance._report("backfill_fifty_days", "backfill_fifty_days failed: RuntimeError: boom", False, "")
+        self.assertIn("FAILED", complete.call_args[0][0])
+        self.assertEqual(posted, ["backfill_fifty_days failed: RuntimeError: boom"])
 
     def test_unknown_job(self):
         self.assertIn("unknown job", maintenance.start("rm_rf"))

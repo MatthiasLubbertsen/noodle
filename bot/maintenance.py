@@ -4,7 +4,7 @@ instead of `docker compose exec noodle python -m scripts....` on the server.
 every job is a script in scripts/ and runs that script's own run() (which returns a
 one-line summary), so the dm job and the docker command can't drift apart. keep it that way:
 no job logic in this file. one job at a time, in a background thread: the reply says it started,
-and a dm with the summary follows when it's done (or failed). matthias-only, dm-only and
+and a model-written dm with the result follows when it's done (or failed), see _report(). matthias-only, dm-only and
 only when his own message asks for it: enforced in tools._maintenance(), not left to the
 model. scripts/purge_morning.py is NOT here: it deletes/edits specific messages by ts,
 which stays a deliberate manual step, and so does the journal rebuild (it deletes the journal first).
@@ -53,12 +53,32 @@ def _run_job(job: str, opts: dict) -> str:
     raise ValueError(f"unknown job {job}")
 
 
-def _report(text: str) -> None:
-    """plain dm with the result: it's a machine report (like matthias_day.alert)."""
-    try:
-        from bot.scheduler import _post_dm  # late import: scheduler imports half the bot
+REPORT_PROMPT = (
+    "a maintenance job matthias asked you to run (in your dm, a while ago) just {outcome}. tell him in "
+    "ONE short message, in your own voice, like \"done, 2.4k messages have been embedded\". round big "
+    "numbers (2400 -> 2.4k). only use what the result below says, invent nothing. {extra}no greeting, no "
+    "file names, no job ids, no blank lines.\n\njob: {job} ({what})\nresult: {summary}{took}"
+)
 
-        _post_dm(text)
+
+def _report(job: str, summary: str, ok: bool, took: str) -> None:
+    """dm the result, written by the model like every other message; the raw summary is the
+    fallback if the model is down. jobs only start from his dm, so the dm is where he asked."""
+    from bot.oneshot import complete, one_message, remember_facts
+    from bot.scheduler import _post_dm  # late import: scheduler imports half the bot
+
+    extra = "" if ok else "say plainly that it failed and what the error was, no fake reassurance. "
+    prompt = REPORT_PROMPT.format(
+        outcome="finished" if ok else "FAILED", job=job, what=JOBS.get(job, ""), summary=summary,
+        took=f"\ntook: {took}" if took else "", extra=extra,
+    )
+    text = one_message(complete(prompt, max_tokens=120, detail=f"maintenance {job}"))
+    try:
+        remember_facts(f"maintenance job {job}", summary + (f" (took {took})" if took else ""))
+    except Exception:  # noqa: BLE001
+        logger.exception("could not save the maintenance facts")
+    try:
+        _post_dm(text or (summary + (f" (took {took})" if took else "")))
     except Exception:  # noqa: BLE001
         logger.exception("could not dm the maintenance result")
 
@@ -66,18 +86,20 @@ def _report(text: str) -> None:
 def _worker(job: str, opts: dict) -> None:
     global _running, _last
     started = time.monotonic()
+    ok = True
     try:
         summary = _run_job(job, opts)
     except Exception as exc:  # noqa: BLE001
         logger.exception("maintenance job %s failed", job)
         summary = f"{job} failed: {type(exc).__name__}: {exc}"[:500]
+        ok = False
     minutes = (time.monotonic() - started) / 60
-    took = f" (took {minutes:.0f} min)" if minutes >= 1 else ""
+    took = f"{minutes:.0f} min" if minutes >= 1 else ""
     logger.info("maintenance job %s finished: %s", job, summary)
     with _lock:
         _running = None
         _last = {"job": job, "finished": time.time(), "summary": summary}
-    _report(summary + took)
+    _report(job, summary, ok, took)
 
 
 def start(job: str, opts: dict | None = None) -> str:
@@ -93,7 +115,8 @@ def start(job: str, opts: dict | None = None) -> str:
         _running = {"job": job, "started": time.time()}
     threading.Thread(target=_worker, args=(job, opts), daemon=True, name=f"maint-{job}").start()
     logger.info("maintenance job %s started (%s) by %s", job, opts, config.USER_ID)
-    return f"started {job}{' (dry run)' if opts.get('dry_run') else ''}. a dm with the result follows when it's done; say that, don't make up a result."
+    return (f"started {job}{' (dry run)' if opts.get('dry_run') else ''} in the background. reply with a short "
+            "\"on it\" style message; you'll dm him the result yourself when it's done. don't make up a result.")
 
 
 def status() -> str:

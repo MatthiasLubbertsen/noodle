@@ -318,6 +318,7 @@ docker compose exec noodle python -m scripts.backfill_embeddings
 | `AI_ENDPOINT` | openai compatible base; `/v1` is appended automatically |
 | `MODEL` | model id, e.g. `gpt-4o-mini` or an openrouter model |
 | `EMBEDDING_MODEL` | embeddings model for memory search, via `AI_ENDPOINT` + `/embeddings` |
+| `ONIT_MODEL` | cheap, fast model that writes the "on it" message when a tool call takes more than 4 seconds and the main model didn't write one (default `upstage/solar-mini-4-5`) |
 | `ALLOWED_CHANNELS` | comma separated channel ids, or `*` for any |
 | `CHUNK_DELAY_SECONDS` | pause between fragment messages |
 | `UNPROMPTED_COOLDOWN_SECONDS` | min gap between unprompted replies in a channel |
