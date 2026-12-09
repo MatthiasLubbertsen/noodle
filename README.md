@@ -102,6 +102,7 @@ real slack sender id, so it is safe in public channels too.
 | `links` | create, list, edit, delete and see click stats of his short links | matthias only |
 | `get_journal` | his `@matthias-day` recaps for a date range (plain date filter, not vector search) | matthias only |
 | `summarize_thread` | reads a whole thread (link or current thread) so the model can tl;dr it; same auto-join rule as `fetch_slack_message` | anyone |
+| `maintenance` | runs the backfill/fix jobs from `scripts/` itself ("backfill embeddings", "backfill the journal", "fix the late recaps"), in the background, then dms the result | matthias only, dms only |
 | `freedom` | the full freedom.to toolbox: devices, blocklists, sessions, schedules, history (13 actions); only ever touches matthias's own devices | matthias only |
 | `start_freedom_session` | simple "block everything on my devices for N minutes" | matthias only |
 | `schedule_freedom_session` | hand a later or recurring session to freedom's own scheduler | matthias only |
@@ -238,34 +239,71 @@ exists.
 logs go to the console either way; the code also tries to write
 `logs/noodle.log` and falls back to console only if that's not writable.
 
-### backfilling the @matthias-day journal
+### maintenance scripts
 
-if recaps were missed (it stopped saving them once), fill the gap from the channel's history. it skips
-days that are already saved, so it is safe to run again:
+most of these noodle can run itself: say "backfill the journal", "backfill embeddings", "post the missing 50 days
+days" or "fix the late recaps" in its dm and it dms the result when done. noodle runs the exact same script code
+as the commands below (it calls each script's `run()`), so the two can't behave differently. by hand,
+on the server, from the folder with `docker-compose.yml` (the container is `noodle`). all of them are safe to re-run.
+
+**backfilling the @matthias-day journal.** if recaps were missed (it stopped saving them once), fill the gap from
+the channel's history. days that are already saved are skipped:
 
 ```bash
 docker compose exec noodle python -m scripts.backfill_matthias_day
 ```
 
-### backfilling the 50 days thread
-
-noodle links each recap into your 50 days goal thread (`FIFTY_DAYS_THREAD`). for days it missed, this posts
-`:50days: Day X/50` + the recap link for each one in the thread only (not also sent to the channel), skipping days already posted:
+**rebuilding the journal** (manual only, noodle can't do this one): deletes every saved recap, then re-saves all of
+them with the current cleaning rules. use it after those rules change, since a normal backfill never touches
+recaps it already has:
 
 ```bash
-docker compose exec noodle python -m scripts.backfill_fifty_days --dry-run   # look first
-docker compose exec noodle python -m scripts.backfill_fifty_days             # post
+docker compose exec noodle python -m scripts.backfill_matthias_day --rebuild
 ```
 
-### fixing recaps posted after midnight
-
-a recap posted after midnight (before `RECAP_DAY_CUTOFF`, default 05:00) is about the day before. older noodle
-got that wrong: the count reply in #matthias counted the new day and the 50 days post had the next day's number.
-this edits those messages of noodle's in place (nothing new is posted) and re-dates the journal entries; safe to re-run:
+**backfilling the 50 days thread.** noodle links each recap into your 50 days goal thread (`FIFTY_DAYS_THREAD`).
+for days it missed, this posts `:50days: Day X/50` + the recap link for each one in the thread only (not also sent
+to the channel), skipping days already posted:
 
 ```bash
-docker compose exec noodle python -m scripts.fix_late_recaps --dry-run   # look first
-docker compose exec noodle python -m scripts.fix_late_recaps             # fix
+docker compose exec noodle python -m scripts.backfill_fifty_days --dry-run
+```
+
+```bash
+docker compose exec noodle python -m scripts.backfill_fifty_days
+```
+
+**fixing recaps posted after midnight.** a recap posted after midnight (before `RECAP_DAY_CUTOFF`, default 05:00)
+is about the day before. older noodle got that wrong: the count reply in #matthias counted the new day and the 50
+days post had the next day's number. this edits those messages of noodle's in place (nothing new is posted) and
+re-dates the journal entries (`--since YYYY-MM-DD` and `--force` are optional):
+
+```bash
+docker compose exec noodle python -m scripts.fix_late_recaps --dry-run
+```
+
+```bash
+docker compose exec noodle python -m scripts.fix_late_recaps
+```
+
+**fixing or forgetting a message noodle sent** (manual only): edit one of noodle's messages in slack and in its
+memory, delete it (`--ts CHANNEL:TS`), forget memory rows containing some text (`--like TEXT`), or send a fresh
+morning dm (`--resend`). restart noodle afterwards, its live memory still has the old text:
+
+```bash
+docker compose exec noodle python -m scripts.purge_morning --edit "CHANNEL:TS=new text"
+```
+
+```bash
+docker compose restart noodle
+```
+
+**backfilling embeddings.** memory rows saved while the embeddings endpoint was down can't be found by memory
+search. this embeds them (only rows already in noodle's memory, nothing is read from slack), up to 5000 per run
+(`--limit N` for fewer):
+
+```bash
+docker compose exec noodle python -m scripts.backfill_embeddings
 ```
 
 ## .env reference

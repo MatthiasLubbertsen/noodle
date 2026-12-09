@@ -1,9 +1,10 @@
 import json
+import time
 import logging
 
 import config
 from bot import github
-from bot.oneshot import complete, remember_facts
+from bot.oneshot import complete, one_message, remember_facts
 
 logger = logging.getLogger("noodle")
 
@@ -56,10 +57,31 @@ def new_notifications() -> list[dict]:
         if n["reason"] not in IGNORED_REASONS and seen.get(n["id"]) != n["updated_at"]
     ]
     own = [n for n in fresh if _is_own_pr(n)]
-    if own:
-        mark_seen(own)
-        logger.info("github watcher: skipped %d notification(s) on his own prs", len(own))
-    return [n for n in fresh if n not in own]
+    repeat = [n for n in fresh if n not in own and _ci_repeat(n, seen)]
+    skip = own + repeat
+    if skip:
+        mark_seen(skip)
+        logger.info("github watcher: skipped %d own-pr and %d repeated ci notification(s)", len(own), len(repeat))
+    return [n for n in fresh if n not in skip]
+
+
+CI_REPEAT_SECONDS = 3 * 3600
+
+
+def _ci_repeat(n: dict, seen: dict) -> bool:
+    """the same ci failure again (same repo + title, e.g. "CI workflow run failed for main
+    branch") within a few hours: one dm is enough. real incidents: a failed deploy dm'd at
+    21:36 and 21:46, a branch's failure at 18:33 and 19:39. remembers when each was told."""
+    if n.get("reason") != "ci_activity":
+        return False
+    key = "ci:" + n["repository"]["full_name"] + ":" + n["subject"].get("title", "")
+    now = time.time()
+    last = seen.get(key)
+    if isinstance(last, (int, float)) and now - last < CI_REPEAT_SECONDS:
+        return True
+    seen[key] = now
+    _save_seen(seen)
+    return False
 
 
 def mark_seen(items: list[dict]) -> None:
@@ -99,6 +121,7 @@ def compose_message(items: list[dict]) -> str:
         "use ONLY these facts.\n\nfacts:\n" + facts,
         max_tokens=350,
     )
+    text = one_message(text)
     if text and all(url in text for url in _urls(facts)):
         return text
     return "github, new notifications:\n" + facts

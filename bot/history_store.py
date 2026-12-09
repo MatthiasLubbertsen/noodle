@@ -172,6 +172,35 @@ def set_created_at(permalink: str, created_at: str) -> int:
         conn.close()
 
 
+def missing_embeddings(limit: int = 500) -> list[tuple[int, str]]:
+    """(id, content) of rows stored without an embedding (the endpoint failed when they were
+    saved), oldest first - used by the "backfill embeddings" maintenance job."""
+    conn = sqlite3.connect(config.MEMORY_DB_PATH)
+    try:
+        return conn.execute(
+            "SELECT id, content FROM messages WHERE embedding IS NULL ORDER BY id LIMIT ?", (limit,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def count_missing_embeddings() -> int:
+    conn = sqlite3.connect(config.MEMORY_DB_PATH)
+    try:
+        return conn.execute("SELECT COUNT(*) FROM messages WHERE embedding IS NULL").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def set_embedding(row_id: int, embedding: list[float]) -> None:
+    conn = sqlite3.connect(config.MEMORY_DB_PATH)
+    try:
+        conn.execute("UPDATE messages SET embedding = ? WHERE id = ?", (json.dumps(embedding), row_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def has_permalink(permalink: str) -> bool:
     """is a row with this permalink stored? (append_message never raises or returns
     anything, so this is how a caller finds out whether a save actually happened)"""

@@ -88,6 +88,7 @@ noodle/
     socket_guard.py       # drops the half-received message slack's socket client passes on at a reconnect, see 4f
     log.py                # logging setup
     netlog.py             # concise "called hcai .../called tool ..." log lines
+    maintenance.py        # backfill/fix jobs noodle runs itself from a dm (maintenance tool), see 7p
     mute.py               # "shut up noodle": mutes a thread/channel until someone pings @noodle, see 2
   tests/                  # unittest suite (`python -m unittest discover -s tests -t .`, needs requirements.txt + `websockets`)
     fake_slack.py         # fake slack: web api over http + the web client's rtm websocket (records calls/frames, can drop, refuse, push)
@@ -98,6 +99,7 @@ noodle/
   scripts/
     backfill_matthias_day.py  # one-time: backfill historical pings into memory
     purge_morning.py      # delete a noodle message from slack + memory, optionally resend the morning dm
+    backfill_embeddings.py  # embed memory rows saved while the embeddings endpoint was down, see 7p
     fix_late_recaps.py    # one-off: edit noodle's messages about recaps posted after midnight, see 6d
   sandbox/                # the code sandbox: its OWN container (node + wasm + simulated shell), see 7g
     test.js               # `node --test sandbox/test.js`: shell tier, isolation + limits
@@ -261,6 +263,7 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `links` | create/list/get/update/delete his short links + click stats (link shortener api) | matthias only |
 | `get_journal` | his `@matthias-day` recaps for a date range (plain date filter, not vector search) | matthias only |
 | `summarize_thread` | reads a whole thread (link or current thread) so the model can tl;dr it; same auto-join rule as `fetch_slack_message` | anyone |
+| `maintenance` | runs the backfill/fix jobs itself (journal, embeddings, 50 days, late recaps), one at a time in the background, dms the result, see 7p | matthias only, dms only, must be asked for |
 | `freedom` | the full freedom.to toolbox: devices, blocklists, sessions, schedules, history (13 actions); only ever touches matthias's own devices | matthias only |
 | `start_freedom_session` | simple "block everything on my devices for N minutes" | matthias only |
 | `schedule_freedom_session` | hand a later or recurring session to freedom's own scheduler | matthias only |
@@ -448,6 +451,23 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   its own message.
 - the prompt now says how to link words (`<url|pr #7>` inside the sentence) and that a redo is only the new
   message, without "got it" / "i already linked it".
+
+### 4c-v. bad scheduled dms found in his dm (nov 20 - dec 8)
+- **one message, not three:** `oneshot.one_message()` collapses blank lines in the github watcher dm and the
+  release note (both went out split into 3 slack messages).
+- **the same ci failure once:** `github_watch._ci_repeat()` skips a `ci_activity` notification with the same
+  repo + title within 3 hours (a failed deploy was dm'd at 21:36 and 21:46). the time is kept in
+  `github_seen.json` under `ci:<repo>:<title>`.
+- **no "nothing special today":** with no silly day and no dutch holiday the greeting prompt doesn't mention days
+  at all, and `morning._plain_greeting()` swaps a reply that still announces "no holidays..." for a plain one.
+  `almanac._foreign()` drops other countries' national days ("Armed Forces Day (Bangladesh)", "Doctors' Day
+  (Cuba)"), which made greetings like "good morning cuba sure made today armed forces day".
+- **model outages look human:** `oneshot.complete()` tries twice (5s apart). when it still fails the greeting is a
+  plain "good morning!" (it used to add "(i had trouble putting today's update together, sorry)", every day of a
+  week-long outage nov 24-30) and the wrap-up is one sentence ("day's done: 34 slack messages today (you usually
+  send about 56) and 66 tracks played.") instead of a bullet list saying "his usual average".
+- the weather prompt names only the places in the facts (it once called them "the randstad"); the persona prompt
+  says "matthias", never "matt".
 
 ### 4c. never send reasoning to slack
 - noodle only ever forwards the model's final `content` to slack. any
@@ -1438,6 +1458,23 @@ from `_run_code` if that should change). it needs no credential, so it is always
   connect, or after a good `login`), not only mocks. not yet run against his real kuma.
 - **github ci failures are NOT a separate watcher:** the notification watcher (7c) already dms them, via
   github's own `ci_activity` notifications (a failed workflow run shows up like any other notification).
+
+### 7p. maintenance jobs from a dm (`bot/maintenance.py`, `maintenance` tool)
+- the backfill scripts used to need `docker compose exec noodle python -m scripts....` on the server. now
+  matthias says "backfill embeddings" / "backfill the journal" / "fix the late recaps" / "post the missing 50
+  days days" in his dm and noodle runs them itself. the scripts are still there and still work by hand: each got a
+  `run(...) -> summary` that both `main()` and `maintenance._run_job()` call, so there is one copy of the logic.
+  **every job must be a script**: no job logic in `bot/maintenance.py`, `tests/test_maintenance.py` checks each
+  job calls its script's `run()`.
+- jobs: `backfill_journal` (`scripts/backfill_matthias_day.run`, never with rebuild), `backfill_embeddings` (`scripts/backfill_embeddings.run`, `--limit`: re-embeds rows stored with a NULL embedding, `history_store.missing_embeddings()`/`set_embedding()`, max
+  5000 per run, stops after 10 failures in a row with none working), `backfill_fifty_days` (`dry_run`),
+  `fix_late_recaps` (`dry_run`, `since`, `force`), plus `status`.
+- one job at a time in a daemon thread; the tool answers "started" right away and a plain dm with the summary
+  follows (`_post_dm`, like `matthias_day.alert`: a machine report). a crash in a job is caught and dm'd.
+- guards, in `tools._maintenance()`: matthias-only, dm-only, and his own message must ask for it
+  (`_MAINTENANCE_ASK`, same idea as `_REMINDER_ASK` in 7h). NOT jobs, on purpose (matthias's call): the journal
+  `--rebuild` (it deletes the whole journal first) and `scripts/purge_morning.py` (it deletes or edits specific
+  messages by ts). those stay manual `docker compose exec` commands, listed in the README.
 
 ### 8. channel join/leave analytics
 - `application.event("member_joined_channel")` / `"member_left_channel")`

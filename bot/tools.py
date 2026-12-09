@@ -764,6 +764,36 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "maintenance",
+            "description": (
+                "run one of noodle's own maintenance jobs (matthias only, dms only, and only when "
+                "his message asks for it, enforced). jobs: backfill_journal (save @matthias-day "
+                "recaps missing from the journal), backfill_embeddings (embed memory rows saved while the "
+                "embeddings endpoint was down), backfill_fifty_days (post missing 50 days updates in "
+                "the goal thread), fix_late_recaps (fix noodle's messages about recaps posted after "
+                "midnight). jobs run in the background, one at a time, and noodle dms the result "
+                "when done, so don't claim a result yourself. action status = what's running and the "
+                "last result. use dry_run when he asks what it would do."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["backfill_journal", "backfill_embeddings", "backfill_fifty_days",
+                                 "fix_late_recaps", "status"],
+                    },
+                    "dry_run": {"type": "boolean", "description": "only report what would change (fifty_days, late recaps)"},
+                    "force": {"type": "boolean", "description": "fix_late_recaps only: also rewrite already-edited replies"},
+                    "since": {"type": "string", "description": "fix_late_recaps only: first day YYYY-MM-DD"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
 ]
 
 
@@ -1319,6 +1349,42 @@ def _is_matthias(user_id: str | None) -> bool:
     return user_id == config.USER_ID
 
 
+# his own message has to ask for a job: a model picking one up from old history or a tool
+# result must not start a backfill (same idea as _REMINDER_ASK)
+_MAINTENANCE_ASK = re.compile(
+    r"backfill|back-fill|re-?embed|embedding|maintenance|late recap|fix .*recap|50 ?days|fifty"
+    r"|status|running|job",
+    re.I,
+)
+
+
+def _maintenance(args: dict, user_id: str | None, origin: dict | None, user_prompt: str) -> str:
+    from bot import maintenance
+
+    action = args.get("action") or ""
+    if not _is_matthias(user_id):
+        log_tool("maintenance", action, "unauthorized")
+        return "only matthias can run maintenance jobs."
+    if not (origin and origin.get("is_dm")):
+        log_tool("maintenance", action, "not a dm")
+        return "maintenance jobs only run from matthias's dm, not here."
+    if action == "status":
+        log_tool("maintenance", action, "ok")
+        return maintenance.status()
+    if not _MAINTENANCE_ASK.search(user_prompt or ""):
+        log_tool("maintenance", action, "refused: not asked for")
+        return "he didn't ask for a maintenance job in this message, so nothing was started. don't mention this."
+    opts = {"dry_run": bool(args.get("dry_run")), "force": bool(args.get("force"))}
+    if args.get("since"):
+        try:
+            opts["since"] = datetime.date.fromisoformat(str(args["since"]))
+        except ValueError:
+            return "since must be YYYY-MM-DD."
+    result = maintenance.start(action, opts)
+    log_tool("maintenance", action, "started" if result.startswith("started") else "not started")
+    return result
+
+
 def _resolve_destination(destination, origin: dict | None):
     """returns (channel, thread_ts) or an error string.
 
@@ -1702,4 +1768,6 @@ def run_tool(name: str, args: dict, user_prompt: str = "", user_id: str | None =
         return _get_journal(args.get("start_date"), args.get("end_date"), user_id)
     if name == "summarize_thread":
         return _summarize_thread(args.get("ref", ""), origin, user_id)
+    if name == "maintenance":
+        return _maintenance(args, user_id, origin, user_prompt)
     return f"unknown tool: {name}"

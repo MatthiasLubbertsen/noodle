@@ -11,6 +11,8 @@ run from the project root (docker: `docker compose exec noodle python -m scripts
 
     python -m scripts.backfill_fifty_days --dry-run   # show what it would post
     python -m scripts.backfill_fifty_days             # post it
+
+noodle can also run this itself: ask it in its dm (see bot/maintenance.py).
 """
 import datetime
 import logging
@@ -58,16 +60,14 @@ def recaps_by_day(client: WebClient) -> dict[int, dict]:
             return found
 
 
-def main() -> None:
-    setup_logging()
-    dry = "--dry-run" in sys.argv[1:]
+def run(client: WebClient, dry: bool = False) -> str:
+    """the backfill itself, also called by noodle (bot/maintenance.py). returns a summary."""
     where = fifty_days.target()
     if not where:
-        sys.exit("FIFTY_DAYS_THREAD is not set (or unreadable), nothing to do")
-    client = WebClient(token=config.SLACK_USER_TOKEN)
+        return "50 days backfill: FIFTY_DAYS_THREAD is not set (or unreadable), nothing to do"
     done = fifty_days.days_already_posted(client, where)
     recaps = recaps_by_day(client)
-    posted = 0
+    posted: list[int] = []
     for day in sorted(recaps):
         if day in done:
             logger.info("50 days: day %d already posted, skipping", day)
@@ -76,14 +76,29 @@ def main() -> None:
         link = client.chat_getPermalink(channel=config.MATTHIAS_DAY_CHANNEL_ID, message_ts=ts)["permalink"]
         if dry:
             logger.info("50 days (dry run): would post %r", fifty_days.day_text(day, link))
+            posted.append(day)
             continue
         fifty_days.post_day(client, where, day, link, broadcast=False)
         logger.info("50 days: posted day %d (%s)", day, link)
-        posted += 1
+        posted.append(day)
     missing = [d for d in range(1, (datetime.date.today() - START).days + 2) if d not in recaps and d not in done]
     if missing:
         logger.info("50 days: no recap found for day(s) %s, nothing to post for them", missing)
-    logger.info("50 days backfill done: %d posted", posted)
+    logger.info("50 days backfill done: %d posted", len(posted))
+    verb = "would post" if dry else "posted"
+    summary = f"50 days backfill{' (dry run)' if dry else ''}: {verb} {len(posted)} day(s)"
+    if posted:
+        summary += f" ({', '.join(map(str, posted))})"
+    if missing:
+        summary += f"; no recap found for day(s) {', '.join(map(str, missing))}"
+    return summary
+
+
+def main() -> None:
+    setup_logging()
+    if not fifty_days.target():
+        sys.exit("FIFTY_DAYS_THREAD is not set (or unreadable), nothing to do")
+    run(WebClient(token=config.SLACK_USER_TOKEN), dry="--dry-run" in sys.argv[1:])
 
 
 if __name__ == "__main__":
