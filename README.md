@@ -239,35 +239,65 @@ exists.
 logs go to the console either way; the code also tries to write
 `logs/noodle.log` and falls back to console only if that's not writable.
 
-### backfilling the @matthias-day journal
+### maintenance scripts
 
-if recaps were missed (it stopped saving them once), fill the gap from the channel's history. it skips
-days that are already saved, so it is safe to run again:
+most of these noodle can run itself: say "backfill the journal", "backfill embeddings", "post the missing 50 days
+days" or "fix the late recaps" in its dm and it dms the result when done. the commands below do the same by hand,
+on the server, from the folder with `docker-compose.yml` (the container is `noodle`). all of them are safe to re-run.
+
+**backfilling the @matthias-day journal.** if recaps were missed (it stopped saving them once), fill the gap from
+the channel's history. days that are already saved are skipped:
 
 ```bash
 docker compose exec noodle python -m scripts.backfill_matthias_day
 ```
 
-### backfilling the 50 days thread
-
-noodle links each recap into your 50 days goal thread (`FIFTY_DAYS_THREAD`). for days it missed, this posts
-`:50days: Day X/50` + the recap link for each one in the thread only (not also sent to the channel), skipping days already posted:
-
-```bash
-docker compose exec noodle python -m scripts.backfill_fifty_days --dry-run   # look first
-docker compose exec noodle python -m scripts.backfill_fifty_days             # post
-```
-
-### fixing recaps posted after midnight
-
-a recap posted after midnight (before `RECAP_DAY_CUTOFF`, default 05:00) is about the day before. older noodle
-got that wrong: the count reply in #matthias counted the new day and the 50 days post had the next day's number.
-this edits those messages of noodle's in place (nothing new is posted) and re-dates the journal entries; safe to re-run:
+**rebuilding the journal** (manual only, noodle can't do this one): deletes every saved recap, then re-saves all of
+them with the current cleaning rules. use it after those rules change, since a normal backfill never touches
+recaps it already has:
 
 ```bash
-docker compose exec noodle python -m scripts.fix_late_recaps --dry-run   # look first
-docker compose exec noodle python -m scripts.fix_late_recaps             # fix
+docker compose exec noodle python -m scripts.backfill_matthias_day --rebuild
 ```
+
+**backfilling the 50 days thread.** noodle links each recap into your 50 days goal thread (`FIFTY_DAYS_THREAD`).
+for days it missed, this posts `:50days: Day X/50` + the recap link for each one in the thread only (not also sent
+to the channel), skipping days already posted:
+
+```bash
+docker compose exec noodle python -m scripts.backfill_fifty_days --dry-run
+```
+
+```bash
+docker compose exec noodle python -m scripts.backfill_fifty_days
+```
+
+**fixing recaps posted after midnight.** a recap posted after midnight (before `RECAP_DAY_CUTOFF`, default 05:00)
+is about the day before. older noodle got that wrong: the count reply in #matthias counted the new day and the 50
+days post had the next day's number. this edits those messages of noodle's in place (nothing new is posted) and
+re-dates the journal entries (`--since YYYY-MM-DD` and `--force` are optional):
+
+```bash
+docker compose exec noodle python -m scripts.fix_late_recaps --dry-run
+```
+
+```bash
+docker compose exec noodle python -m scripts.fix_late_recaps
+```
+
+**fixing or forgetting a message noodle sent** (manual only): edit one of noodle's messages in slack and in its
+memory, delete it (`--ts CHANNEL:TS`), forget memory rows containing some text (`--like TEXT`), or send a fresh
+morning dm (`--resend`). restart noodle afterwards, its live memory still has the old text:
+
+```bash
+docker compose exec noodle python -m scripts.purge_morning --edit "CHANNEL:TS=new text"
+```
+
+```bash
+docker compose restart noodle
+```
+
+**backfilling embeddings** has no script, ask noodle in its dm ("backfill embeddings").
 
 ## .env reference
 

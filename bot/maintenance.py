@@ -6,7 +6,7 @@ one-line summary). one job at a time, in a background thread: the reply says it 
 and a dm with the summary follows when it's done (or failed). matthias-only, dm-only and
 only when his own message asks for it: enforced in tools._maintenance(), not left to the
 model. scripts/purge_morning.py is NOT here: it deletes/edits specific messages by ts,
-which stays a deliberate manual step.
+which stays a deliberate manual step, and so does the journal rebuild (it deletes the journal first).
 """
 import datetime
 import logging
@@ -67,7 +67,7 @@ def _run_job(job: str, opts: dict) -> str:
     if job == "backfill_journal":
         from scripts.backfill_matthias_day import run
 
-        return run(client, rebuild=bool(opts.get("rebuild")))
+        return run(client)  # never rebuild from here: that wipes the journal, it stays a manual command
     if job == "backfill_fifty_days":
         from scripts.backfill_fifty_days import run
 

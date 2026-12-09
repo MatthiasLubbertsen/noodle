@@ -38,11 +38,15 @@ class GuardTests(unittest.TestCase):
         start.assert_not_called()
         self.assertIn("didn't ask", out)
 
-    def test_rebuild_needs_the_word(self):
-        out, start = self.run_tool({"action": "backfill_journal", "rebuild": True}, prompt="backfill the journal")
-        start.assert_not_called()
-        out, start = self.run_tool({"action": "backfill_journal", "rebuild": True}, prompt="rebuild the journal")
-        self.assertTrue(start.call_args[0][1]["rebuild"])
+    def test_rebuild_is_never_passed(self):
+        out, start = self.run_tool({"action": "backfill_journal", "rebuild": True}, prompt="backfill the journal and rebuild it")
+        self.assertNotIn("rebuild", start.call_args[0][1])
+
+    def test_journal_job_never_rebuilds(self):
+        with mock.patch("scripts.backfill_matthias_day.run", return_value="ok") as run, \
+             mock.patch.object(maintenance.state, "app", mock.Mock()):
+            maintenance._run_job("backfill_journal", {"rebuild": True})
+        self.assertEqual(run.call_args.kwargs, {})
 
 
 class JobTests(unittest.TestCase):

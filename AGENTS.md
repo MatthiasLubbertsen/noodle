@@ -1463,16 +1463,16 @@ from `_run_code` if that should change). it needs no credential, so it is always
   matthias says "backfill embeddings" / "backfill the journal" / "fix the late recaps" / "post the missing 50
   days days" in his dm and noodle runs them itself. the scripts are still there and still work by hand: each got a
   `run(...) -> summary` that both `main()` and `maintenance._run_job()` call, so there is one copy of the logic.
-- jobs: `backfill_journal` (`scripts/backfill_matthias_day.run`, `rebuild`), `backfill_embeddings` (new, no
+- jobs: `backfill_journal` (`scripts/backfill_matthias_day.run`, never with rebuild), `backfill_embeddings` (new, no
   script: re-embeds rows stored with a NULL embedding, `history_store.missing_embeddings()`/`set_embedding()`, max
   5000 per run, stops after 10 failures in a row with none working), `backfill_fifty_days` (`dry_run`),
   `fix_late_recaps` (`dry_run`, `since`, `force`), plus `status`.
 - one job at a time in a daemon thread; the tool answers "started" right away and a plain dm with the summary
   follows (`_post_dm`, like `matthias_day.alert`: a machine report). a crash in a job is caught and dm'd.
 - guards, in `tools._maintenance()`: matthias-only, dm-only, and his own message must ask for it
-  (`_MAINTENANCE_ASK`, same idea as `_REMINDER_ASK` in 7h); `rebuild` (deletes the journal) also needs the word
-  rebuild / from scratch / wipe in his message. `scripts/purge_morning.py` is deliberately NOT a job (it deletes
-  or edits specific messages by ts).
+  (`_MAINTENANCE_ASK`, same idea as `_REMINDER_ASK` in 7h). NOT jobs, on purpose (matthias's call): the journal
+  `--rebuild` (it deletes the whole journal first) and `scripts/purge_morning.py` (it deletes or edits specific
+  messages by ts). those stay manual `docker compose exec` commands, listed in the README.
 
 ### 8. channel join/leave analytics
 - `application.event("member_joined_channel")` / `"member_left_channel")`

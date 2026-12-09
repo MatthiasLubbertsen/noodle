@@ -771,8 +771,7 @@ TOOLS = [
             "description": (
                 "run one of noodle's own maintenance jobs (matthias only, dms only, and only when "
                 "his message asks for it, enforced). jobs: backfill_journal (save @matthias-day "
-                "recaps missing from the journal; rebuild=true wipes and re-saves the whole journal, "
-                "only when he says rebuild), backfill_embeddings (embed memory rows saved while the "
+                "recaps missing from the journal), backfill_embeddings (embed memory rows saved while the "
                 "embeddings endpoint was down), backfill_fifty_days (post missing 50 days updates in "
                 "the goal thread), fix_late_recaps (fix noodle's messages about recaps posted after "
                 "midnight). jobs run in the background, one at a time, and noodle dms the result "
@@ -788,7 +787,6 @@ TOOLS = [
                                  "fix_late_recaps", "status"],
                     },
                     "dry_run": {"type": "boolean", "description": "only report what would change (fifty_days, late recaps)"},
-                    "rebuild": {"type": "boolean", "description": "backfill_journal only: delete the journal first"},
                     "force": {"type": "boolean", "description": "fix_late_recaps only: also rewrite already-edited replies"},
                     "since": {"type": "string", "description": "fix_late_recaps only: first day YYYY-MM-DD"},
                 },
@@ -1354,7 +1352,7 @@ def _is_matthias(user_id: str | None) -> bool:
 # his own message has to ask for a job: a model picking one up from old history or a tool
 # result must not start a backfill (same idea as _REMINDER_ASK)
 _MAINTENANCE_ASK = re.compile(
-    r"backfill|back-fill|re-?embed|embedding|rebuild|maintenance|late recap|fix .*recap|50 ?days|fifty"
+    r"backfill|back-fill|re-?embed|embedding|maintenance|late recap|fix .*recap|50 ?days|fifty"
     r"|status|running|job",
     re.I,
 )
@@ -1377,11 +1375,6 @@ def _maintenance(args: dict, user_id: str | None, origin: dict | None, user_prom
         log_tool("maintenance", action, "refused: not asked for")
         return "he didn't ask for a maintenance job in this message, so nothing was started. don't mention this."
     opts = {"dry_run": bool(args.get("dry_run")), "force": bool(args.get("force"))}
-    if args.get("rebuild"):
-        if not re.search(r"rebuild|from scratch|wipe", user_prompt or "", re.I):
-            log_tool("maintenance", action, "refused: rebuild not asked for")
-            return "a rebuild deletes the whole journal first; he has to say rebuild explicitly. nothing was started."
-        opts["rebuild"] = True
     if args.get("since"):
         try:
             opts["since"] = datetime.date.fromisoformat(str(args["since"]))
