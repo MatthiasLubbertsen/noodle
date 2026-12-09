@@ -11,7 +11,7 @@ from bot.tz import AMSTERDAM_TZ
 logger = logging.getLogger("noodle")
 
 BASE_URL = "https://en.wikipedia.org/api/rest_v1/feed/onthisday"
-HEADERS = {"User-Agent": "noodle-slack-bot/1.0 (matthiaslubbertsen@gmail.com)"}
+HEADERS = {"User-Agent": "noodle-slack-bot/1.0 (+https://github.com/MatthiasLubbertsen/noodle)"}
 
 
 def _get_json(path: str):

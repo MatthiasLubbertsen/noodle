@@ -88,6 +88,7 @@ noodle/
     socket_guard.py       # drops the half-received message slack's socket client passes on at a reconnect, see 4f
     log.py                # logging setup
     netlog.py             # concise "called hcai .../called tool ..." log lines
+    maintenance.py        # backfill/fix jobs noodle runs itself from a dm (maintenance tool), see 7p
     mute.py               # "shut up noodle": mutes a thread/channel until someone pings @noodle, see 2
   tests/                  # unittest suite (`python -m unittest discover -s tests -t .`, needs requirements.txt + `websockets`)
     fake_slack.py         # fake slack: web api over http + the web client's rtm websocket (records calls/frames, can drop, refuse, push)
@@ -261,6 +262,7 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `links` | create/list/get/update/delete his short links + click stats (link shortener api) | matthias only |
 | `get_journal` | his `@matthias-day` recaps for a date range (plain date filter, not vector search) | matthias only |
 | `summarize_thread` | reads a whole thread (link or current thread) so the model can tl;dr it; same auto-join rule as `fetch_slack_message` | anyone |
+| `maintenance` | runs the backfill/fix jobs itself (journal, embeddings, 50 days, late recaps), one at a time in the background, dms the result, see 7p | matthias only, dms only, must be asked for |
 | `freedom` | the full freedom.to toolbox: devices, blocklists, sessions, schedules, history (13 actions); only ever touches matthias's own devices | matthias only |
 | `start_freedom_session` | simple "block everything on my devices for N minutes" | matthias only |
 | `schedule_freedom_session` | hand a later or recurring session to freedom's own scheduler | matthias only |
@@ -1455,6 +1457,22 @@ from `_run_code` if that should change). it needs no credential, so it is always
   connect, or after a good `login`), not only mocks. not yet run against his real kuma.
 - **github ci failures are NOT a separate watcher:** the notification watcher (7c) already dms them, via
   github's own `ci_activity` notifications (a failed workflow run shows up like any other notification).
+
+### 7p. maintenance jobs from a dm (`bot/maintenance.py`, `maintenance` tool)
+- the backfill scripts used to need `docker compose exec noodle python -m scripts....` on the server. now
+  matthias says "backfill embeddings" / "backfill the journal" / "fix the late recaps" / "post the missing 50
+  days days" in his dm and noodle runs them itself. the scripts are still there and still work by hand: each got a
+  `run(...) -> summary` that both `main()` and `maintenance._run_job()` call, so there is one copy of the logic.
+- jobs: `backfill_journal` (`scripts/backfill_matthias_day.run`, `rebuild`), `backfill_embeddings` (new, no
+  script: re-embeds rows stored with a NULL embedding, `history_store.missing_embeddings()`/`set_embedding()`, max
+  5000 per run, stops after 10 failures in a row with none working), `backfill_fifty_days` (`dry_run`),
+  `fix_late_recaps` (`dry_run`, `since`, `force`), plus `status`.
+- one job at a time in a daemon thread; the tool answers "started" right away and a plain dm with the summary
+  follows (`_post_dm`, like `matthias_day.alert`: a machine report). a crash in a job is caught and dm'd.
+- guards, in `tools._maintenance()`: matthias-only, dm-only, and his own message must ask for it
+  (`_MAINTENANCE_ASK`, same idea as `_REMINDER_ASK` in 7h); `rebuild` (deletes the journal) also needs the word
+  rebuild / from scratch / wipe in his message. `scripts/purge_morning.py` is deliberately NOT a job (it deletes
+  or edits specific messages by ts).
 
 ### 8. channel join/leave analytics
 - `application.event("member_joined_channel")` / `"member_left_channel")`

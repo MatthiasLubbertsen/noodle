@@ -1,0 +1,118 @@
+"""noodle runs the backfill jobs itself from his dm (bot/maintenance.py, tools._maintenance)."""
+import pathlib
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+import config
+from bot import history_store, maintenance, tools
+
+DM = {"is_dm": True, "channel": "D1"}
+
+
+class GuardTests(unittest.TestCase):
+    def run_tool(self, args, user=None, origin=DM, prompt="backfill embeddings"):
+        with mock.patch("bot.maintenance.start", return_value="started x") as start:
+            out = tools.run_tool("maintenance", args, user_prompt=prompt,
+                                 user_id=user or config.USER_ID, origin=origin)
+        return out, start
+
+    def test_starts_when_asked(self):
+        out, start = self.run_tool({"action": "backfill_embeddings"})
+        self.assertEqual(out, "started x")
+        start.assert_called_once()
+
+    def test_not_matthias(self):
+        out, start = self.run_tool({"action": "backfill_embeddings"}, user="UOTHER")
+        self.assertIn("only matthias", out)
+        start.assert_not_called()
+
+    def test_not_in_a_channel(self):
+        out, start = self.run_tool({"action": "backfill_embeddings"}, origin={"is_dm": False, "channel": "C1"})
+        self.assertIn("dm", out)
+        start.assert_not_called()
+
+    def test_not_asked_for(self):
+        out, start = self.run_tool({"action": "backfill_journal"}, prompt="lol nice")
+        start.assert_not_called()
+        self.assertIn("didn't ask", out)
+
+    def test_rebuild_needs_the_word(self):
+        out, start = self.run_tool({"action": "backfill_journal", "rebuild": True}, prompt="backfill the journal")
+        start.assert_not_called()
+        out, start = self.run_tool({"action": "backfill_journal", "rebuild": True}, prompt="rebuild the journal")
+        self.assertTrue(start.call_args[0][1]["rebuild"])
+
+
+class JobTests(unittest.TestCase):
+    def setUp(self):
+        maintenance._running = None
+        maintenance._last = None
+
+    def test_one_job_at_a_time_and_result_dm(self):
+        gate = threading.Event()
+        done = threading.Event()
+        sent = []
+
+        def slow(job, opts):
+            gate.wait(5)
+            return "embedding backfill: 3 of 3 row(s) embedded"
+
+        def report(text):
+            sent.append(text)
+            done.set()
+
+        with mock.patch("bot.maintenance._run_job", side_effect=slow), \
+             mock.patch("bot.maintenance._report", side_effect=report):
+            self.assertTrue(maintenance.start("backfill_embeddings").startswith("started"))
+            self.assertIn("still running", maintenance.start("backfill_journal"))
+            gate.set()
+            self.assertTrue(done.wait(5))
+        self.assertEqual(sent, ["embedding backfill: 3 of 3 row(s) embedded"])
+        self.assertIn("nothing running", maintenance.status())
+        self.assertIn("3 of 3", maintenance.status())
+
+    def test_crash_is_reported(self):
+        done = threading.Event()
+        sent = []
+        with mock.patch("bot.maintenance._run_job", side_effect=RuntimeError("boom")), \
+             mock.patch("bot.maintenance._report", side_effect=lambda t: (sent.append(t), done.set())):
+            maintenance.start("backfill_fifty_days")
+            self.assertTrue(done.wait(5))
+        self.assertIn("failed: RuntimeError: boom", sent[0])
+
+    def test_unknown_job(self):
+        self.assertIn("unknown job", maintenance.start("rm_rf"))
+
+
+class EmbeddingBackfillTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.patch = mock.patch.object(config, "MEMORY_DB_PATH", pathlib.Path(self.tmp.name) / "m.db")
+        self.patch.start()
+        history_store.init_db()
+        with mock.patch("bot.history_store.embed_text", return_value=None):
+            for text in ("a", "b", "c"):
+                history_store.append_message("dm:x", "dm", "user", text)
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def test_fills_missing(self):
+        self.assertEqual(history_store.count_missing_embeddings(), 3)
+        with mock.patch("bot.embeddings.embed_text", side_effect=[[1.0], None, [0.5]]):
+            out = maintenance._backfill_embeddings()
+        self.assertIn("2 of 3", out)
+        self.assertIn("1 failed", out)
+        self.assertEqual(history_store.count_missing_embeddings(), 1)
+
+    def test_endpoint_down_stops(self):
+        with mock.patch("bot.embeddings.embed_text", return_value=None):
+            out = maintenance._backfill_embeddings()
+        self.assertIn("failing", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

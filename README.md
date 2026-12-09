@@ -102,6 +102,7 @@ real slack sender id, so it is safe in public channels too.
 | `links` | create, list, edit, delete and see click stats of his short links | matthias only |
 | `get_journal` | his `@matthias-day` recaps for a date range (plain date filter, not vector search) | matthias only |
 | `summarize_thread` | reads a whole thread (link or current thread) so the model can tl;dr it; same auto-join rule as `fetch_slack_message` | anyone |
+| `maintenance` | runs the backfill/fix jobs from `scripts/` itself ("backfill embeddings", "backfill the journal", "fix the late recaps"), in the background, then dms the result | matthias only, dms only |
 | `freedom` | the full freedom.to toolbox: devices, blocklists, sessions, schedules, history (13 actions); only ever touches matthias's own devices | matthias only |
 | `start_freedom_session` | simple "block everything on my devices for N minutes" | matthias only |
 | `schedule_freedom_session` | hand a later or recurring session to freedom's own scheduler | matthias only |

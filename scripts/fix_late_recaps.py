@@ -18,6 +18,8 @@ safe to re-run. run on the machine with noodle's .env and data/ (docker:
     python -m scripts.fix_late_recaps --dry-run         # show what it would change
     python -m scripts.fix_late_recaps                   # change it
     python -m scripts.fix_late_recaps --since 2026-11-01 --force
+
+noodle can also run this itself: ask it in its dm (see bot/maintenance.py).
 """
 import argparse
 import datetime
@@ -118,6 +120,7 @@ def fix_fifty_days(client: WebClient, noodle_id: str, dry: bool) -> int:
             logger.warning("50 days: day %d is in the thread already too; fixing %s anyway", right, msg["ts"])
         if dry:
             logger.info("50 days (dry run): would change %s from day %d to day %d", msg["ts"], said, right)
+            fixed += 1
             continue
         client.chat_update(channel=where[0], ts=msg["ts"], text=fifty_days.day_text(right, url))
         logger.info("50 days: changed %s from day %d to day %d", msg["ts"], said, right)
@@ -144,6 +147,7 @@ def fix_channel(client: WebClient, noodle_id: str, since: datetime.date, dry: bo
             logger.info("  count reply %s was already edited, leaving it (use --force)", reply["ts"])
         elif dry:
             logger.info("  (dry run) would rewrite count reply %s: %r", reply["ts"], reply.get("text", "")[:80])
+            replies += 1
         else:
             new = build_daily_summary(config.USER_ID, ping["ts"])
             client.chat_update(channel=channel, ts=reply["ts"], text=new)
@@ -158,11 +162,27 @@ def fix_channel(client: WebClient, noodle_id: str, since: datetime.date, dry: bo
                 continue
             if dry:
                 logger.info("  (dry run) would date the journal entry %s", recap_created_at(ping["ts"]))
+                redated += 1
             else:
                 n = history_store.set_created_at(link, recap_created_at(ping["ts"]))
                 logger.info("  journal entry re-dated (%d row%s)", n, "" if n == 1 else "s")
                 redated += n
     return replies, redated
+
+
+def run(client: WebClient, noodle_id: str, since: datetime.date = datetime.date(2026, 1, 1),
+        dry: bool = False, force: bool = False) -> str:
+    """the fix itself, also called by noodle (bot/maintenance.py, where state is already set
+    up). returns a summary."""
+    history_store.init_db()
+    replies, redated = fix_channel(client, noodle_id, since, dry, force)
+    posts = fix_fifty_days(client, noodle_id, dry)
+    would = "would be " if dry else ""
+    summary = (f"late recap fix{' (dry run)' if dry else ''}: {replies} count repl{'y' if replies == 1 else 'ies'} "
+               f"{would}rewritten, {redated} journal row{'' if redated == 1 else 's'} {would}re-dated, "
+               f"{posts} 50 days post{'' if posts == 1 else 's'} {would}fixed")
+    logger.info(summary)
+    return summary
 
 
 def main() -> None:
@@ -180,14 +200,7 @@ def main() -> None:
     state.app = type("App", (), {"client": client})()
     state.client = OpenAI(api_key=config.OPENAI_API_KEY, base_url=config.AI_ENDPOINT)
     state.SYSTEM_PROMPT = load_prompt()
-    history_store.init_db()
-
-    replies, redated = fix_channel(client, noodle_id, args.since, args.dry_run, args.force)
-    posts = fix_fifty_days(client, noodle_id, args.dry_run)
-    logger.info("done%s: %d count repl%s rewritten, %d journal row%s re-dated, %d 50 days post%s fixed",
-                " (dry run)" if args.dry_run else "",
-                replies, "y" if replies == 1 else "ies", redated, "" if redated == 1 else "s",
-                posts, "" if posts == 1 else "s")
+    run(client, noodle_id, args.since, args.dry_run, args.force)
 
 
 if __name__ == "__main__":
