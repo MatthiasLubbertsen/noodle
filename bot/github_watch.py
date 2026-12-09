@@ -74,6 +74,9 @@ def format_facts(items: list[dict]) -> str:
     for n in items[:MAX_LINES]:
         repo = n["repository"]["full_name"]
         url = github.html_url(n["subject"].get("url"), repo)
+        if n["reason"] == "ci_activity" and not n["subject"].get("url"):
+            # a failed run's subject has no url: the actions page beats the repo's front page
+            url = f"https://github.com/{repo}/actions"
         reason = n["reason"].replace("_", " ")
         detail = github.subject_detail(n)
         lines.append(f"- {repo}: {n['subject']['title']} ({reason}{'; now ' + detail if detail else ''}) {url}")
