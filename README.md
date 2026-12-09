@@ -242,7 +242,8 @@ logs go to the console either way; the code also tries to write
 ### maintenance scripts
 
 most of these noodle can run itself: say "backfill the journal", "backfill embeddings", "post the missing 50 days
-days" or "fix the late recaps" in its dm and it dms the result when done. the commands below do the same by hand,
+days" or "fix the late recaps" in its dm and it dms the result when done. noodle runs the exact same script code
+as the commands below (it calls each script's `run()`), so the two can't behave differently. by hand,
 on the server, from the folder with `docker-compose.yml` (the container is `noodle`). all of them are safe to re-run.
 
 **backfilling the @matthias-day journal.** if recaps were missed (it stopped saving them once), fill the gap from
@@ -297,7 +298,13 @@ docker compose exec noodle python -m scripts.purge_morning --edit "CHANNEL:TS=ne
 docker compose restart noodle
 ```
 
-**backfilling embeddings** has no script, ask noodle in its dm ("backfill embeddings").
+**backfilling embeddings.** memory rows saved while the embeddings endpoint was down can't be found by memory
+search. this embeds them (only rows already in noodle's memory, nothing is read from slack), up to 5000 per run
+(`--limit N` for fewer):
+
+```bash
+docker compose exec noodle python -m scripts.backfill_embeddings
+```
 
 ## .env reference
 

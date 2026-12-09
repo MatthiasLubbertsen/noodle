@@ -7,6 +7,7 @@ from unittest import mock
 
 import config
 from bot import history_store, maintenance, tools
+from scripts import backfill_embeddings
 
 DM = {"is_dm": True, "channel": "D1"}
 
@@ -90,6 +91,24 @@ class JobTests(unittest.TestCase):
         self.assertIn("unknown job", maintenance.start("rm_rf"))
 
 
+class EveryJobIsAScriptTests(unittest.TestCase):
+    """the dm job must run the script's own run(), so the two can't drift apart."""
+
+    def test_each_job_calls_its_script(self):
+        scripts = {
+            "backfill_journal": "scripts.backfill_matthias_day",
+            "backfill_embeddings": "scripts.backfill_embeddings",
+            "backfill_fifty_days": "scripts.backfill_fifty_days",
+            "fix_late_recaps": "scripts.fix_late_recaps",
+        }
+        self.assertEqual(set(scripts), set(maintenance.JOBS))
+        for job, module in scripts.items():
+            with self.subTest(job=job), mock.patch(f"{module}.run", return_value="ran") as run, \
+                 mock.patch.object(maintenance.state, "app", mock.Mock()):
+                self.assertEqual(maintenance._run_job(job, {}), "ran")
+                run.assert_called_once()
+
+
 class EmbeddingBackfillTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -106,15 +125,15 @@ class EmbeddingBackfillTests(unittest.TestCase):
 
     def test_fills_missing(self):
         self.assertEqual(history_store.count_missing_embeddings(), 3)
-        with mock.patch("bot.embeddings.embed_text", side_effect=[[1.0], None, [0.5]]):
-            out = maintenance._backfill_embeddings()
+        with mock.patch("scripts.backfill_embeddings.embed_text", side_effect=[[1.0], None, [0.5]]):
+            out = backfill_embeddings.run()
         self.assertIn("2 of 3", out)
         self.assertIn("1 failed", out)
         self.assertEqual(history_store.count_missing_embeddings(), 1)
 
     def test_endpoint_down_stops(self):
-        with mock.patch("bot.embeddings.embed_text", return_value=None):
-            out = maintenance._backfill_embeddings()
+        with mock.patch("scripts.backfill_embeddings.embed_text", return_value=None):
+            out = backfill_embeddings.run()
         self.assertIn("failing", out)
 
 

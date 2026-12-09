@@ -99,6 +99,7 @@ noodle/
   scripts/
     backfill_matthias_day.py  # one-time: backfill historical pings into memory
     purge_morning.py      # delete a noodle message from slack + memory, optionally resend the morning dm
+    backfill_embeddings.py  # embed memory rows saved while the embeddings endpoint was down, see 7p
     fix_late_recaps.py    # one-off: edit noodle's messages about recaps posted after midnight, see 6d
   sandbox/                # the code sandbox: its OWN container (node + wasm + simulated shell), see 7g
     test.js               # `node --test sandbox/test.js`: shell tier, isolation + limits
@@ -1463,8 +1464,9 @@ from `_run_code` if that should change). it needs no credential, so it is always
   matthias says "backfill embeddings" / "backfill the journal" / "fix the late recaps" / "post the missing 50
   days days" in his dm and noodle runs them itself. the scripts are still there and still work by hand: each got a
   `run(...) -> summary` that both `main()` and `maintenance._run_job()` call, so there is one copy of the logic.
-- jobs: `backfill_journal` (`scripts/backfill_matthias_day.run`, never with rebuild), `backfill_embeddings` (new, no
-  script: re-embeds rows stored with a NULL embedding, `history_store.missing_embeddings()`/`set_embedding()`, max
+  **every job must be a script**: no job logic in `bot/maintenance.py`, `tests/test_maintenance.py` checks each
+  job calls its script's `run()`.
+- jobs: `backfill_journal` (`scripts/backfill_matthias_day.run`, never with rebuild), `backfill_embeddings` (`scripts/backfill_embeddings.run`, `--limit`: re-embeds rows stored with a NULL embedding, `history_store.missing_embeddings()`/`set_embedding()`, max
   5000 per run, stops after 10 failures in a row with none working), `backfill_fifty_days` (`dry_run`),
   `fix_late_recaps` (`dry_run`, `since`, `force`), plus `status`.
 - one job at a time in a daemon thread; the tool answers "started" right away and a plain dm with the summary
