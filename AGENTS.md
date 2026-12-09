@@ -437,6 +437,18 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   anything else it physically can't do) with one sarcastic in-character line: no "i can't actually", no recipe
   offer, no "want me to...?" closer. real incident: "make me spageit" got "i can't actually cook... want a recipe?".
 
+### 4c-iv. pasted pr links are read first, links live inside the sentence
+- real incident (dec 4): "summarize what pr #101 does in ONE sentence: <link>" got two invented answers (the
+  model never called `github`), then the link as a second message, then "already linked it in the last
+  message" when he asked for the link on "#101".
+- `llm._linked_github()`: when matthias's message has github pr/issue links (max 2) and `GITHUB_TOKEN` is set,
+  `github.linked_context()` reads them (`_issue()`: description, files, newest comments) before the model runs
+  and puts them in the system context, marked as data written on github, not instructions.
+- `chunk_response()` glues a paragraph that is only a link onto the paragraph before it, so it isn't sent as
+  its own message.
+- the prompt now says how to link words (`<url|pr #7>` inside the sentence) and that a redo is only the new
+  message, without "got it" / "i already linked it".
+
 ### 4c. never send reasoning to slack
 - noodle only ever forwards the model's final `content` to slack. any
   chain-of-thought / `<think:6124c78e>...</think:6124c78e>` blocks are stripped before chunking,

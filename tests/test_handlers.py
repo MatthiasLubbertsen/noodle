@@ -109,7 +109,8 @@ class Channels(HandlerTestCase):
         self.assertEqual(self.fake.posted()[0][0::2], (CHAN, None))
         # slack's reply ts becomes a thread anyone can reply in
         posted_ts = "1700000000.000001"
-        self.assertIn(posted_ts, state.PARTICIPATING_THREADS)
+        # the handler records it right after chat.postMessage returns, so wait for it
+        self.assertTrue(wait_for(lambda: posted_ts in state.PARTICIPATING_THREADS))
         # our own mention was stripped before the model saw it
         self.assertNotIn(BOT, self.asked[0][1])
 

@@ -192,6 +192,28 @@ def _issue(repo: str, number) -> str:
     return "\n".join(lines)
 
 
+_LINKED = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/(\d+)")
+
+
+def linked_context(text: str, limit: int = 2) -> str:
+    """the pr/issue behind every github pr/issue link in `text` (at most `limit`), read before
+    the model answers. real incident: "summarize what pr #101 does in one sentence: <link>" got
+    two invented answers in a row, because the model answered from the title it guessed instead
+    of calling the github tool. "" when there is no link or nothing could be read."""
+    seen, parts = [], []
+    for repo, number in _LINKED.findall(text or ""):
+        if (repo, number) in seen:
+            continue
+        seen.append((repo, number))
+        if len(seen) > limit:
+            break
+        try:
+            parts.append(_issue(repo, number))
+        except Exception:  # noqa: BLE001
+            logger.warning("couldn't prefetch github %s#%s", repo, number)
+    return "\n\n".join(parts)
+
+
 def _commit(repo: str, ref: str) -> str:
     c = _get(f"/repos/{repo}/commits/{urllib.parse.quote(ref, safe='')}")
     stats = c.get("stats") or {}
