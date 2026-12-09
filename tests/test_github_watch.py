@@ -29,6 +29,17 @@ class SubjectDetailTests(unittest.TestCase):
             self.assertIn("now merged", github_watch.format_facts([_n()]))
 
 
+class CommentCleanupTests(unittest.TestCase):
+    def test_html_and_headings_are_gone_before_cutting(self):
+        body = ('### Screenshots (demo data) for `ed84f424`\n<a href="https://raw.githubusercontent.com/x/01.png">'
+                '<img src="https://raw.githubusercontent.com/x/01.png" width="300"></a> ' + "word " * 60)
+        out = github._plain_comment(body)
+        self.assertNotIn("<", out)
+        self.assertNotIn("###", out)
+        self.assertTrue(out.startswith("Screenshots (demo data)"))
+        self.assertLessEqual(len(out), 203)
+
+
 class OwnPrTests(unittest.TestCase):
     def _run(self, items, author):
         saved = {}

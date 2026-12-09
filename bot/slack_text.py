@@ -90,16 +90,56 @@ def _clean_reply(text: str) -> str:
         return ""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
     text = re.sub(r"<reasoning>.*?</reasoning>", "", text, flags=re.DOTALL | re.IGNORECASE)
-    return _tidy_links(_slack_markdown(_no_dashes(text.strip())))
+    return slack_format(_no_dashes(text.strip()))
+
+
+def slack_format(text: str) -> str:
+    """slack formatting for ANY text noodle posts, model-written or not: github markdown and
+    html turned into slack's own markup, urls as rich links. safe to run twice. real incident:
+    a plain-text github fallback dm showed a bot comment's raw `### Screenshots <a href=...><img
+    src=...` and bare urls, because only model replies were ever cleaned."""
+    return _tidy_links(_slack_markdown(text or ""))
+
+
+# html that shows up in github comments, readmes and the like. a fixed list of tag names, so
+# slack's own <@U...>, <#C...>, <!subteam^...> and <url|label> are never touched.
+_HTML_TAGS = (
+    "a|abbr|b|blockquote|br|center|code|dd|del|details|div|dl|dt|em|font|h[1-6]|hr|i|img|"
+    "ins|kbd|li|ol|p|picture|pre|s|samp|small|source|span|strike|strong|sub|summary|sup|"
+    "table|tbody|td|tfoot|th|thead|tr|tt|u|ul|video"
+)
+
+
+def _strip_html(text: str) -> str:
+    text = re.sub(r"<!--.*?(?:-->|$)", "", text, flags=re.DOTALL)
+    # <a href="url">label</a> -> <url|label> (or the bare url when the label is only an image)
+    def anchor(m: re.Match) -> str:
+        url = m.group(1)
+        label = re.sub(rf"</?(?:{_HTML_TAGS})\b[^>]*>", "", m.group(2), flags=re.IGNORECASE).strip()
+        return f"<{url}|{label}>" if label else url
+
+    text = re.sub(
+        r"<a\b[^>]*?href=[\"']?(https?://[^\"'\s>]+)[^>]*>(.*?)</a\s*>",
+        anchor, text, flags=re.IGNORECASE | re.DOTALL,
+    )
+    text = re.sub(r"<br\s*/?>", " ", text, flags=re.IGNORECASE)
+    text = re.sub(rf"</?(?:{_HTML_TAGS})\b[^>]*>", "", text, flags=re.IGNORECASE)
+    # a tag cut off at the end of a truncated text: `... <img src="https://raw.githubuserconte`
+    return re.sub(rf"<(?:{_HTML_TAGS})\b[^>]*$", "", text, flags=re.IGNORECASE)
 
 
 def _slack_markdown(text: str) -> str:
     """the model writes github markdown out of habit, slack shows it raw (real incident:
     "matthias just sent **130** messages" with the stars visible). `**x**`/`__x__` become
     slack's `*x*`, `~~x~~` becomes `~x~`, `[label](url)` becomes `<url|label>` and a
-    `# heading` line becomes a bold line. code spans and code blocks are left alone."""
+    `# heading` line becomes a bold line. images (`![alt](url)`) become plain links, html
+    tags are stripped (an `<a href>` becomes a slack link), `---` rules disappear. code
+    spans and code blocks are left alone."""
 
     def fix(part: str) -> str:
+        part = _strip_html(part)
+        part = re.sub(r"!\[([^\]\n]*)\]\((https?://[^)\s]+)\)", lambda m: f"<{m.group(2)}|{m.group(1)}>" if m.group(1) else m.group(2), part)
+        part = re.sub(r"(?m)^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$\n?", "", part)
         part = re.sub(r"\*\*(?=\S)(.+?)(?<=\S)\*\*", r"*\1*", part)
         part = re.sub(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)", r"_\1_", part)
         part = re.sub(r"~~(?=\S)(.+?)(?<=\S)~~", r"~\1~", part)

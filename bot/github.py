@@ -1,3 +1,4 @@
+import re
 import base64
 import datetime
 import json
@@ -52,6 +53,23 @@ def notifications() -> list[dict]:
     return _get("/notifications", {"all": "false", "per_page": 50})
 
 
+def _plain_comment(body: str, limit: int = 200) -> str:
+    """a comment body as one short plain line for a dm: html, images, headings and code
+    fences gone BEFORE it is cut (cutting first left half an `<img src="https://raw.gith...`
+    in a real dm), and cut on a word, not mid-url."""
+    from bot.slack_text import _strip_html
+
+    text = _strip_html(body)
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    text = re.sub(r"```.*?(?:```|$)", " ", text, flags=re.DOTALL)
+    text = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", text)
+    text = re.sub(r"(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$", "", text)
+    text = " ".join(text.split())
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0] + "..."
+    return text
+
+
 def subject_author(n: dict) -> str | None:
     """login of whoever opened the pr/issue behind a notification, None if unknown."""
     subject = n.get("subject") or {}
@@ -83,7 +101,7 @@ def subject_detail(n: dict) -> str:
         latest = subject.get("latest_comment_url")
         if latest and latest != subject.get("url"):
             c = _get(latest.removeprefix(API))
-            body = " ".join((c.get("body") or "").split())[:200]
+            body = _plain_comment(c.get("body") or "")
             if body:
                 parts.append(f"latest comment by {(c.get('user') or {}).get('login', 'someone')}: {body}")
     except Exception:  # noqa: BLE001

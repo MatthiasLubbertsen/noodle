@@ -9,6 +9,7 @@ from bot.chunk import chunk_response
 from bot.history_store import append_message_async
 from bot.llm import _kind_for
 from bot.memory import dm_conv_key, trim_memory
+from bot.slack_text import slack_format
 from bot.morning import build_greeting_message, build_news_message, build_weather_message
 from bot.tz import AMSTERDAM_TZ
 from bot.oneshot import complete
@@ -45,7 +46,9 @@ def _next_run_at(hour: int, minute: int) -> datetime.datetime:
 
 def _deliver(channel: str, thread_ts: str | None, text: str) -> None:
     """post noodle's own message (dm, channel or thread) and remember it,
-    live and persisted, so it has the context if someone replies to it."""
+    live and persisted, so it has the context if someone replies to it. every text goes
+    through slack_format, so a hand-written fallback can't post raw markdown/html either."""
+    text = slack_format(text)
     fragments = chunk_response(text)[:8]
     for fragment in fragments:
         payload = {"channel": channel, "text": fragment}

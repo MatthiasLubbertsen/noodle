@@ -427,6 +427,12 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
 - `slack_text._slack_markdown()` (part of `_clean_reply()`) turns `**x**`/`__x__` into slack's `*x*`/`_x_`,
   `~~x~~` into `~x~`, `[label](url)` into `<url|label>` and `# heading` lines into a bold line; code is left
   alone. real incident: the `@matthias-day` count reply went out as "sent **130** messages", stars visible.
+- **every** message, not just model replies: `slack_text.slack_format()` (markdown + html + links, safe to run twice)
+  runs in `scheduler._deliver()` too, so hand-written fallbacks (github dm, alerts...) can't post raw markdown. it
+  also strips html by a fixed tag list (an `<a href>` becomes a slack link, slack's own `<@U>`/`<#C>`/`<!subteam>`
+  are never touched), turns `![alt](url)` into a link and drops `---` rules. github comment bodies in notification
+  facts are flattened by `github._plain_comment()` BEFORE being cut to 200 chars. real incident: the github fallback
+  dm showed a bot comment's `### Screenshots <a href=...><img src="https://raw.githubuserconte` and bare urls.
 - people ask noodle to make spaghetti / cook / be eaten every day. the persona prompt says to answer that (and
   anything else it physically can't do) with one sarcastic in-character line: no "i can't actually", no recipe
   offer, no "want me to...?" closer. real incident: "make me spageit" got "i can't actually cook... want a recipe?".
