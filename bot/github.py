@@ -52,6 +52,18 @@ def notifications() -> list[dict]:
     return _get("/notifications", {"all": "false", "per_page": 50})
 
 
+def subject_author(n: dict) -> str | None:
+    """login of whoever opened the pr/issue behind a notification, None if unknown."""
+    subject = n.get("subject") or {}
+    if not subject.get("url"):
+        return None
+    try:
+        return ((_get(subject["url"].removeprefix(API)).get("user")) or {}).get("login")
+    except Exception:  # noqa: BLE001
+        logger.debug("couldn't read the author of a github notification", exc_info=True)
+        return None
+
+
 def subject_detail(n: dict) -> str:
     """what actually happened behind a notification, so the dm can say "pr merged" instead of
     "something changed": the pr/issue state and its newest comment. best effort, "" on any failure."""
