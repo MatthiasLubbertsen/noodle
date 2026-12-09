@@ -495,7 +495,7 @@ TOOLS = [
             "name": "message_stats",
             "description": (
                 "how many slack messages matthias has sent today and his usual average per "
-                "day over the last 14 days (anyone can ask). use when he asks how chatty he "
+                "day over all time (anyone can ask). use when he asks how chatty he "
                 "is, what his average is, or whether today is busy compared to normal."
             ),
             "parameters": {"type": "object", "properties": {}},

@@ -252,7 +252,7 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `roll_dice` | roll dice in standard notation (d20, 2d6+3, coin = d2), up to 20 dice | anyone |
 | `public_holidays` | a country's public holidays (default NL), next 12 months or one year, marked day off or not (nager.date, no key) | anyone |
 | `now_playing` | what matthias is listening to, via last.fm scrobbles | matthias only |
-| `message_stats` | his slack messages today + his 14-day daily average (counts only) | anyone |
+| `message_stats` | his slack messages today + his all-time daily average (counts only) | anyone |
 | `music_stats` | his top artists / tracks / albums over a period (7 days to all time), via last.fm | matthias only |
 | `run_code` | run python (numpy, pandas, matplotlib, scipy, sympy), javascript or a simulated bash shell (grep sed awk jq xan tar python3 js-exec sqlite3...; its /work folder persists between runs, and a github repo can be snapshotted into it at the start) in an isolated sandbox: calculations, data crunching, plots (sent to the dm as png), file conversions, text/data wrangling; no network | matthias only, dms only |
 | `play_game` | tictactoe, connect4, hangman, wordle, mastermind in a dm, only when he asks; the engine plays and keeps state, the board is attached automatically | matthias only, dms only |
@@ -427,9 +427,27 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
 - `slack_text._slack_markdown()` (part of `_clean_reply()`) turns `**x**`/`__x__` into slack's `*x*`/`_x_`,
   `~~x~~` into `~x~`, `[label](url)` into `<url|label>` and `# heading` lines into a bold line; code is left
   alone. real incident: the `@matthias-day` count reply went out as "sent **130** messages", stars visible.
+- **every** message, not just model replies: `slack_text.slack_format()` (markdown + html + links, safe to run twice)
+  runs in `scheduler._deliver()` too, so hand-written fallbacks (github dm, alerts...) can't post raw markdown. it
+  also strips html by a fixed tag list (an `<a href>` becomes a slack link, slack's own `<@U>`/`<#C>`/`<!subteam>`
+  are never touched), turns `![alt](url)` into a link and drops `---` rules. github comment bodies in notification
+  facts are flattened by `github._plain_comment()` BEFORE being cut to 200 chars. real incident: the github fallback
+  dm showed a bot comment's `### Screenshots <a href=...><img src="https://raw.githubuserconte` and bare urls.
 - people ask noodle to make spaghetti / cook / be eaten every day. the persona prompt says to answer that (and
   anything else it physically can't do) with one sarcastic in-character line: no "i can't actually", no recipe
   offer, no "want me to...?" closer. real incident: "make me spageit" got "i can't actually cook... want a recipe?".
+
+### 4c-iv. pasted pr links are read first, links live inside the sentence
+- real incident (dec 4): "summarize what pr #101 does in ONE sentence: <link>" got two invented answers (the
+  model never called `github`), then the link as a second message, then "already linked it in the last
+  message" when he asked for the link on "#101".
+- `llm._linked_github()`: when matthias's message has github pr/issue links (max 2) and `GITHUB_TOKEN` is set,
+  `github.linked_context()` reads them (`_issue()`: description, files, newest comments) before the model runs
+  and puts them in the system context, marked as data written on github, not instructions.
+- `chunk_response()` glues a paragraph that is only a link onto the paragraph before it, so it isn't sent as
+  its own message.
+- the prompt now says how to link words (`<url|pr #7>` inside the sentence) and that a redo is only the new
+  message, without "got it" / "i already linked it".
 
 ### 4c. never send reasoning to slack
 - noodle only ever forwards the model's final `content` to slack. any
@@ -652,9 +670,11 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   matches via `search_messages(query="from:<@USER_ID> on:<today>")` (using the
   `messages.total` field from the slack search response; "today" is always
   Europe/Amsterdam, `bot/tz.py`).
-- **the average.** `stats.average_per_day()` averages his messages over the last 14 full days
-  (today excluded). finished days are counted once via the same search and cached in
-  `data/message_counts.json`, so the first call costs up to 14 searches and later ones one a day.
+- **the average.** `stats.average_per_day()` is his ALL-TIME average: every message before today
+  (`from:<@USER_ID> before:<today>`, `messages.total`) divided by the days since his first message
+  (one `sort=timestamp sort_dir=asc count=1` search, only that match's `ts` is read). days with zero
+  messages count. the first day is cached forever and the total once per day in
+  `data/message_average.json`, so it's at most two searches a day (the old `message_counts.json` is unused).
   the recap reply and the end-of-day wrap-up get it as a fact, so noodle can say whether today is
   above or below his usual.
 - whenever a message pings the `@matthias-day` usergroup (matched by
@@ -991,7 +1011,9 @@ skips that piece, never breaks startup or a dm).
   set): each notification's facts also carry what actually happened (`github.subject_detail()`:
   pr/issue state, merged/closed, newest comment; best effort) so a pr you're subscribed to says
   "merged" instead of "something changed". polls `/notifications` every `GITHUB_POLL_SECONDS`, DMs one message
-  per poll for notifications not yet reported (ignores `subscribed`), state in
+  per poll for notifications not yet reported (ignores `subscribed`, and anything on a pr he opened
+  himself (`_is_own_pr()`, pr author == `GITHUB_USER`): those are marked seen without a dm; ci failures
+  are their own `ci_activity` notifications and still come through), state in
   `data/github_seen.json`. first run ever baselines what is already unread and
   reports nothing. needs a CLASSIC token (`repo` + `notifications`); fine-
   grained tokens can't read notifications.

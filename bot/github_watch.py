@@ -29,20 +29,37 @@ def _save_seen(seen: dict) -> None:
     config.GITHUB_SEEN_PATH.write_text(json.dumps(seen), encoding="utf-8")
 
 
+def _is_own_pr(n: dict) -> bool:
+    """a pull request matthias opened himself: he made it, he doesn't need a dm about it
+    (merged, closed, comments, bot reviews). ci failures are separate notifications
+    (`ci_activity`, a CheckSuite/WorkflowRun subject), so those still come through."""
+    subject = n.get("subject") or {}
+    if subject.get("type") != "PullRequest" or n.get("reason") == "ci_activity":
+        return False
+    author = github.subject_author(n)
+    return bool(author) and author.lower() == (config.GITHUB_USER or "").lower()
+
+
 def new_notifications() -> list[dict]:
     """unread notifications not yet reported. like the hack club news feed,
     the first run ever just baselines everything currently unread and
-    reports nothing."""
+    reports nothing. notifications on his own prs are marked seen right away
+    without a dm, so they aren't looked up again every poll."""
     items = github.notifications()
     seen = _load_seen()
     if seen is None:
         _save_seen({n["id"]: n["updated_at"] for n in items})
         logger.info("github watcher: baselined %d existing notification(s)", len(items))
         return []
-    return [
+    fresh = [
         n for n in items
         if n["reason"] not in IGNORED_REASONS and seen.get(n["id"]) != n["updated_at"]
     ]
+    own = [n for n in fresh if _is_own_pr(n)]
+    if own:
+        mark_seen(own)
+        logger.info("github watcher: skipped %d notification(s) on his own prs", len(own))
+    return [n for n in fresh if n not in own]
 
 
 def mark_seen(items: list[dict]) -> None:
@@ -57,6 +74,9 @@ def format_facts(items: list[dict]) -> str:
     for n in items[:MAX_LINES]:
         repo = n["repository"]["full_name"]
         url = github.html_url(n["subject"].get("url"), repo)
+        if n["reason"] == "ci_activity" and not n["subject"].get("url"):
+            # a failed run's subject has no url: the actions page beats the repo's front page
+            url = f"https://github.com/{repo}/actions"
         reason = n["reason"].replace("_", " ")
         detail = github.subject_detail(n)
         lines.append(f"- {repo}: {n['subject']['title']} ({reason}{'; now ' + detail if detail else ''}) {url}")
