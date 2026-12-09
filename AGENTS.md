@@ -449,6 +449,23 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
 - the prompt now says how to link words (`<url|pr #7>` inside the sentence) and that a redo is only the new
   message, without "got it" / "i already linked it".
 
+### 4c-v. bad scheduled dms found in his dm (nov 20 - dec 8)
+- **one message, not three:** `oneshot.one_message()` collapses blank lines in the github watcher dm and the
+  release note (both went out split into 3 slack messages).
+- **the same ci failure once:** `github_watch._ci_repeat()` skips a `ci_activity` notification with the same
+  repo + title within 3 hours (a failed deploy was dm'd at 21:36 and 21:46). the time is kept in
+  `github_seen.json` under `ci:<repo>:<title>`.
+- **no "nothing special today":** with no silly day and no dutch holiday the greeting prompt doesn't mention days
+  at all, and `morning._plain_greeting()` swaps a reply that still announces "no holidays..." for a plain one.
+  `almanac._foreign()` drops other countries' national days ("Armed Forces Day (Bangladesh)", "Doctors' Day
+  (Cuba)"), which made greetings like "good morning cuba sure made today armed forces day".
+- **model outages look human:** `oneshot.complete()` tries twice (5s apart). when it still fails the greeting is a
+  plain "good morning!" (it used to add "(i had trouble putting today's update together, sorry)", every day of a
+  week-long outage nov 24-30) and the wrap-up is one sentence ("day's done: 34 slack messages today (you usually
+  send about 56) and 66 tracks played.") instead of a bullet list saying "his usual average".
+- the weather prompt names only the places in the facts (it once called them "the randstad"); the persona prompt
+  says "matthias", never "matt".
+
 ### 4c. never send reasoning to slack
 - noodle only ever forwards the model's final `content` to slack. any
   chain-of-thought / `<think:6124c78e>...</think:6124c78e>` blocks are stripped before chunking,

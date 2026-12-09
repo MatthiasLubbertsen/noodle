@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 
@@ -24,6 +25,21 @@ def _today_month_day() -> tuple[int, int]:
     return now.month, now.day
 
 
+# "Armed Forces Day (Bangladesh)", "Doctors' Day (Cuba)", "Labor Thanksgiving Day (Japan)":
+# another country's national day, which made greetings like "good morning cuba sure made today
+# armed forces day". international/world days and dutch ones stay.
+_PLACE_SUFFIX = re.compile(r"\(([^)]*)\)\s*$")
+_KEEP_PLACES = ("netherlands", "dutch", "international", "worldwide")
+
+
+def _foreign(name: str) -> bool:
+    m = _PLACE_SUFFIX.search(name)
+    if not m:
+        return False
+    where = m.group(1).lower()
+    return not any(w in where for w in _KEEP_PLACES)
+
+
 def fun_holidays_today() -> list[str]:
     """quirky/named 'days' today (e.g. 'Roald Dahl Day'), via wikipedia.
 
@@ -45,5 +61,8 @@ def fun_holidays_today() -> list[str]:
         if is_avoided(text):
             continue
         # some entries are "label:\nname" - keep just the name
-        names.append(text.splitlines()[-1].strip())
+        name = text.splitlines()[-1].strip()
+        if _foreign(name):
+            continue
+        names.append(name)
     return names
