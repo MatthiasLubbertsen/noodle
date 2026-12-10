@@ -88,6 +88,7 @@ noodle/
     socket_guard.py       # drops the half-received message slack's socket client passes on at a reconnect, see 4f
     log.py                # logging setup
     netlog.py             # concise "called hcai .../called tool ..." log lines
+    progress.py           # "on it" message when a tool call takes more than 4 seconds, see 7q
     maintenance.py        # backfill/fix jobs noodle runs itself from a dm (maintenance tool), see 7p
     mute.py               # "shut up noodle": mutes a thread/channel until someone pings @noodle, see 2
   tests/                  # unittest suite (`python -m unittest discover -s tests -t .`, needs requirements.txt + `websockets`)
@@ -1469,12 +1470,30 @@ from `_run_code` if that should change). it needs no credential, so it is always
 - jobs: `backfill_journal` (`scripts/backfill_matthias_day.run`, never with rebuild), `backfill_embeddings` (`scripts/backfill_embeddings.run`, `--limit`: re-embeds rows stored with a NULL embedding, `history_store.missing_embeddings()`/`set_embedding()`, max
   5000 per run, stops after 10 failures in a row with none working), `backfill_fifty_days` (`dry_run`),
   `fix_late_recaps` (`dry_run`, `since`, `force`), plus `status`.
-- one job at a time in a daemon thread; the tool answers "started" right away and a plain dm with the summary
-  follows (`_post_dm`, like `matthias_day.alert`: a machine report). a crash in a job is caught and dm'd.
+- one job at a time in a daemon thread; the tool answers "started" right away and a model-written dm with the result
+  follows (`_report()`, see 7q; plain summary only if the model is down). a crash in a job is caught and dm'd.
 - guards, in `tools._maintenance()`: matthias-only, dm-only, and his own message must ask for it
   (`_MAINTENANCE_ASK`, same idea as `_REMINDER_ASK` in 7h). NOT jobs, on purpose (matthias's call): the journal
   `--rebuild` (it deletes the whole journal first) and `scripts/purge_morning.py` (it deletes or edits specific
   messages by ts). those stay manual `docker compose exec` commands, listed in the README.
+
+### 7q. "on it" for slow tool calls (`bot/progress.py`)
+- matthias's ask: when something takes a while, noodle says "on it", keeps working, then answers. `llm.ask_noodle()`
+  makes one `progress.OnIt` per reply; the first tool round starts a 4 second timer (`ONIT_SECONDS`), and the
+  timer is cancelled when the reply is ready (`finish()`, in a `finally`). so it covers the tools AND the model call
+  after them; a reply that's ready within 4 seconds is one message, nothing extra.
+- the line: the main model's own text sent along with the tool call, if any (cleaned like a reply, a leaked tool name
+  is dropped). else `ONIT_MODEL` (a cheap non-reasoning model via the same endpoint) writes one, from his message and
+  a plain description of the tools (`_DOING`, never a function name). **no hand-written lines, matthias's call**: if
+  both come back empty, nothing is posted. the model's text is NOT sent early: if the answer beats the timer it's
+  dropped, otherwise every quick lookup would be two messages.
+- dms and threads only (`allowed()`), never top-level in a channel. it's its own message, then the answer is another
+  one (not an edit: an edit doesn't notify). posting clears slack's "typing..." so `rtm.send_typing()` is sent again
+  right after; `handlers._process_locked()` keeps the typing loop running around the whole `ask_noodle()` anyway.
+- the "on it" isn't added to live history or memory (it would sit between a tool call and its results).
+- background jobs (`maintenance`, 7p) answer "on it" through the model in the normal reply, and the result/failure dm
+  is model-written too (`maintenance._report()`, `REPORT_PROMPT`: "done, 2.4k messages embedded", round numbers,
+  failures said plainly); the raw summary is the fallback and is also saved with `remember_facts()`.
 
 ### 8. channel join/leave analytics
 - `application.event("member_joined_channel")` / `"member_left_channel")`
@@ -1555,6 +1574,7 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `AI_ENDPOINT` | openai-compatible base; `/v1` is appended automatically |
 | `MODEL` | model id, e.g. `gpt-4o-mini` or an openrouter model |
 | `EMBEDDING_MODEL` | embeddings model for `search_memory`, via `AI_ENDPOINT` + `/embeddings` (default: a cheap paid model, not `:free`) |
+| `ONIT_MODEL` | cheap, non-reasoning model for the "on it" line, see 7q (default `upstage/solar-mini-4-5`, $0.01/$0.04 per million tokens on hack club ai) |
 | `ALLOWED_CHANNELS` | comma separated channel ids, or `*` for any |
 | `CHUNK_DELAY_SECONDS` | pause between fragment messages |
 | `UNPROMPTED_COOLDOWN_SECONDS` | min gap between unprompted replies in one channel |

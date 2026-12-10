@@ -43,6 +43,9 @@ MODEL = os.getenv("MODEL", "gpt-4o-mini")
 # (~$0.01/1M tokens), multilingual, 32k context - deliberately not a :free
 # model (those come with retention/quality tradeoffs not worth it here).
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "qwen/qwen3-embedding-8b")
+# cheap, fast model that writes the "on it" line when a slow tool call takes a while and the main
+# model didn't write one itself (bot/progress.py). small and non-reasoning on purpose: it must be quick
+ONIT_MODEL = os.getenv("ONIT_MODEL", "upstage/solar-mini-4-5")
 
 # --- channels ---
 # comma separated channel ids where noodle replies to mentions.
