@@ -500,6 +500,14 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   tools" section's explicit instruction not to write a tool's name in a
   reply at all.
 
+### 4c-vi. deepseek tool calls written as text (dsml)
+- real incident (dec 10): "when did i finish the llama thing" got `<｜DSML｜function_calls><｜DSML｜invoke name="get_journal">...`
+  posted raw in his dm and a #matthias thread: the provider handed deepseek's own tool-call markup back as text instead
+  of `tool_calls`, so the tool never ran and the markup was the reply.
+- `llm._dsml_tool_calls()` parses it (fullwidth or plain bar, `string="false"` values as json) and the loop runs the
+  calls like real ones, only for tools offered that turn. unparseable markup: one retry. `_strip_dsml()` (inside
+  `_strip_leaked_tool_names()`, so every cleaned message gets it) removes any left over before it can reach slack.
+
 ### 4c-ii. an empty reply is retried once, never posted
 - real incident: matthias pasted a log line in `#matthias`, the model came back with no text,
   `chunk_response()` turned that into `[""]` and slack refused the post (`no_text`), so he got

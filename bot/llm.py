@@ -1,7 +1,10 @@
 import datetime
 import json
 import logging
+import re
 import time
+import uuid
+from types import SimpleNamespace
 
 import config
 from bot import features, games, progress, state
@@ -33,6 +36,48 @@ MAX_TOOL_ROUNDS = 8
 _TOOL_NAMES = {t["function"]["name"] for t in TOOLS}
 
 
+# deepseek's own tool-call markup, which some providers fail to turn into real tool_calls and
+# hand back as plain text instead (real incident, dec 10: "<｜DSML｜function_calls><｜DSML｜invoke
+# name=\"get_journal\">..." was posted to his dm and a #matthias thread, and the tool never ran).
+# the bar is a fullwidth ｜ in practice; a plain | is accepted too.
+_B = r"[｜|]"
+_DSML_BLOCK = re.compile(rf"<{_B}DSML{_B}function_calls>.*?(?:</{_B}DSML{_B}function_calls>|$)", re.S)
+_DSML_INVOKE = re.compile(rf"<{_B}DSML{_B}invoke\s+name=\"([^\"]+)\"\s*>(.*?)</{_B}DSML{_B}invoke>", re.S)
+_DSML_PARAM = re.compile(
+    rf"<{_B}DSML{_B}parameter\s+name=\"([^\"]+)\"(?:\s+string=\"(true|false)\")?\s*>(.*?)</{_B}DSML{_B}parameter>", re.S
+)
+_DSML_ANY = re.compile(rf"</?{_B}DSML{_B}[^>]*>")
+
+
+def _dsml_tool_calls(text: str) -> list[SimpleNamespace]:
+    """the tool calls written as dsml text, shaped like the sdk's tool_calls. [] if none parse."""
+    calls = []
+    for block in _DSML_BLOCK.findall(text or ""):
+        for name, body in _DSML_INVOKE.findall(block):
+            args = {}
+            for key, is_string, value in _DSML_PARAM.findall(body):
+                value = value.strip()
+                if is_string == "false":
+                    try:
+                        value = json.loads(value)
+                    except json.JSONDecodeError:
+                        pass
+                args[key] = value
+            calls.append(SimpleNamespace(
+                id=f"dsml_{uuid.uuid4().hex[:12]}", type="function",
+                function=SimpleNamespace(name=name.strip(), arguments=json.dumps(args)),
+            ))
+    return calls
+
+
+def _strip_dsml(text: str) -> str:
+    """drop dsml markup (whole blocks, then any stray tag) so it can never reach slack."""
+    if not text or "DSML" not in text:
+        return text
+    text = _DSML_ANY.sub("", _DSML_BLOCK.sub("", text))
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
 def _leaked_tool_name_paragraphs(text: str) -> list[str]:
     if not text:
         return []
@@ -54,6 +99,7 @@ def _strip_leaked_tool_names(text: str) -> str:
     wrote its name and then typically fabricates a plausible-sounding
     excuse instead), not just a formatting slip to clean up.
     """
+    text = _strip_dsml(text)
     if not text:
         return text
     leaked = set(_leaked_tool_name_paragraphs(text))
@@ -276,6 +322,7 @@ def _ask_noodle(
     repeat_guard_used = False
     game_guard_used = False
     empty_retried = False
+    dsml_retried = False
     force_tool = None
     for _ in range(MAX_TOOL_ROUNDS):
         if force_tool:
@@ -291,7 +338,22 @@ def _ask_noodle(
         else:
             response = _call_chat(messages, tools=active_tools, tool_choice="auto", detail=first4)
         message = response.choices[0].message
-        if not message.tool_calls:
+        tool_calls = message.tool_calls
+        if not tool_calls and "DSML" in (message.content or ""):
+            # tool calls written as text: run them for real instead of posting the markup
+            allowed = {t["function"]["name"] for t in (active_tools or [])}
+            parsed = [c for c in _dsml_tool_calls(message.content) if c.function.name in allowed]
+            if parsed:
+                logger.warning("model wrote %d tool call(s) as dsml text, running them: %s",
+                               len(parsed), ", ".join(c.function.name for c in parsed))
+                tool_calls = parsed
+                message = SimpleNamespace(content=_strip_dsml(message.content), tool_calls=parsed)
+            elif not dsml_retried:
+                dsml_retried = True
+                logger.warning("model wrote unparseable dsml tool markup, retrying once: %r",
+                               (message.content or "")[:200])
+                continue
+        if not tool_calls:
             raw_content = message.content or ""
             if _leaked_tool_name_paragraphs(raw_content) and not leak_retried:
                 # the model wrote a tool's name as plain text instead of
