@@ -2,7 +2,7 @@ import datetime
 import logging
 import time
 
-from bot import lastfm
+from bot import listenbrainz
 from bot.history_store import load_kind_between
 from bot.oneshot import complete, remember_facts
 from bot.tz import AMSTERDAM_TZ
@@ -35,17 +35,24 @@ def build_journal_recap() -> str | None:
 
 
 def build_music_recap() -> str | None:
-    """a weekly listening recap from last.fm (this week vs last week, top
-    artists and tracks), or None if last.fm isn't set up / has nothing."""
-    if not lastfm.configured():
+    """a weekly listening recap from listenbrainz (this week vs last week, top
+    artists and tracks), or None if listenbrainz isn't set up / has nothing."""
+    if not listenbrainz.configured():
         return None
     now = int(time.time())
-    this_week = lastfm.scrobbles_between(now - 7 * 86400, now)
-    last_week = lastfm.scrobbles_between(now - 14 * 86400, now - 7 * 86400)
-    artists = lastfm.top("artists", "7day", 5)
-    tracks = lastfm.top("tracks", "7day", 5)
+    try:
+        # the last 7 days counted straight from the listens: the stats api is per calendar
+        # week and a day behind, which on a sunday evening would miss most of the weekend
+        listens = listenbrainz.listens_between(now - 7 * 86400, now)
+    except Exception:  # noqa: BLE001
+        logger.exception("weekly music recap: listenbrainz listens failed")
+        return None
+    this_week = len(listens)
+    last_week = listenbrainz.listen_count(now - 14 * 86400, now - 7 * 86400)
+    artists = listenbrainz.top_of(listens, "artists", 5)
+    tracks = listenbrainz.top_of(listens, "tracks", 5)
     facts = []
-    if this_week is not None:
+    if this_week:
         facts.append(f"tracks played in the last 7 days: {this_week}")
     if last_week is not None:
         facts.append(f"tracks played the 7 days before that: {last_week}")

@@ -43,7 +43,7 @@ speaks in a warm, casual, lowercase style, like a good friend texting.
   right away when noaa's live kp index says the aurora might be up. overcast
   nights are skipped. the planets are computed locally (astronomy-engine, no
   key); about a dozen nights a year qualify.
-- answer weather, last.fm now-playing, github and "what did i do in march"
+- answer weather, listenbrainz now-playing, github and "what did i do in march"
   (journal) questions with tools, and tl;dr a slack thread from a link.
 - ignore any message that starts with `# ` (a hash and a space), always,
   no matter what.
@@ -92,9 +92,9 @@ real slack sender id, so it is safe in public channels too.
 | `get_weather` | forecast for any place; no place = matthias's own location, which outside a dm is only ever reported as "current location" | anyone |
 | `roll_dice` | roll dice in standard notation (d20, 2d6+3, coin = d2), up to 20 dice | anyone |
 | `public_holidays` | a country's public holidays (default NL) for the next 12 months or a year, and which are a day off, via nager.date | anyone |
-| `now_playing` | what matthias is listening to, via last.fm scrobbles | matthias only |
+| `now_playing` | what matthias is listening to, via his listenbrainz listens | matthias only |
 | `message_stats` | his slack messages today + his all-time daily average (counts only) | anyone |
-| `music_stats` | his top artists / tracks / albums over a period (7 days to all time), via last.fm | matthias only |
+| `music_stats` | his top artists / tracks / albums over a listenbrainz stats range (this week to all time) | matthias only |
 | `run_code` | run python (numpy, pandas, matplotlib, scipy, sympy), javascript or a simulated bash shell (grep sed awk jq xan tar python3 js-exec sqlite3...; its /work folder persists between runs, and a github repo can be snapshotted into it at the start) in an isolated sandbox: calculations, data crunching, plots (sent to the dm as png), file conversions, text/data wrangling; no network | matthias only, dms only |
 | `play_game` | tictactoe, connect4, hangman, wordle, mastermind in a dm, only when he asks; the engine plays and keeps state, the board is attached automatically | matthias only, dms only |
 | `github` | read-only: his repos, a repo + branches/releases/ci runs, readme, file tree, read any file, commits + one commit, issues/prs + one with comments and changed files, stars + starred, issue/repo/code search, profiles, notifications, commits today | matthias only |
@@ -160,7 +160,7 @@ noodle/
     weather.py         # open-meteo forecasts (morning dm + get_weather), cloud cover
     holidays.py        # nager.date public holidays (morning dm + public_holidays)
     sky.py             # tonight's sky + aurora alerts (astronomy-engine, noaa kp index)
-    lastfm.py          # last.fm now playing / tracks today (now_playing)
+    listenbrainz.py    # listenbrainz now playing / tracks today / top stats (now_playing, music_stats)
     github.py          # github rest calls (github tool, commit count)
     links.py           # link shortener api calls (links tool)
     github_watch.py    # new-notification diffing + persisted "seen" state
@@ -232,7 +232,7 @@ idles. it gets none of noodle's other secrets and has no internet: it only share
 a private internal network with noodle. the first build downloads about 50MB of
 python packages; after that it never needs the network.
 
-the same rule holds for every tool that needs a credential (github, last.fm,
+the same rule holds for every tool that needs a credential (github, listenbrainz,
 freedom, the sandbox): no key in `.env`, no tool, and noodle doesn't know it
 exists.
 
@@ -332,7 +332,7 @@ docker compose exec noodle python -m scripts.backfill_embeddings
 | `AURORA_IN_QUIET_HOURS` | `1` (default): the live aurora alert ignores quiet hours, still capped; `0` respects them |
 | `QUIET_HOURS` / `PROACTIVE_DAILY_CAP` | no unprompted pings in `HH:MM-HH:MM` (default `23:00-07:30`) / max per day (default 10) |
 | `WEATHER_LOCATIONS` / `WEATHER_DEFAULT_LOCATION` | private, set in `.env` only: morning dm places (comma separated) / default place for `get_weather` |
-| `LASTFM_API_KEY` / `LASTFM_USER` | optional, enables `now_playing` |
+| `LISTENBRAINZ_USER` | optional, your listenbrainz username (no token needed): enables `now_playing`, `music_stats`, the wrap-up tracks line and the weekly music recap |
 | `KUMA_URL` / `KUMA_USERNAME` / `KUMA_PASSWORD` | optional: your uptime kuma base url (an address noodle can reach directly, e.g. `http://uptime-kuma:3001`). noodle dms what went down (with kuma's real error message), what came back and what is still down, but only once something has been down for `UPTIME_DOWN_MINUTES` (default 5), so restarts and short blips stay quiet. username/password only if kuma has authentication on. unset = off |
 | `HACKATIME_USERNAME` / `HACKATIME_API_KEY` | optional: enables the public `hackatime` tool and hour milestones (every hour on a project in `LOGS_CHANNEL_ID`, every 5 in `MATTHIAS_DAY_CHANNEL_ID`); the key is only needed if your stats aren't public |
 | `GITHUB_TOKEN` / `GITHUB_USER` / `GITHUB_POLL_SECONDS` | optional classic token (`repo`, `notifications`): enables the `github` tool and the notification watcher |

@@ -1,7 +1,7 @@
 import logging
 
 import config
-from bot import github, lastfm
+from bot import github, listenbrainz
 from bot.oneshot import complete, remember_facts
 from bot.stats import average_per_day, messages_sent_today
 
@@ -36,7 +36,7 @@ def build_wrapup_message() -> str | None:
                 plain.append(f"{count} commit{'' if count == 1 else 's'}")
         except Exception:  # noqa: BLE001
             logger.exception("wrap-up: github commit count failed")
-    tracks = lastfm.scrobbles_today()
+    tracks = listenbrainz.listens_today()
     if tracks is not None:
         facts.append(f"tracks played today: {tracks}")
         if tracks:

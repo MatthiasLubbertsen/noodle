@@ -43,7 +43,7 @@ class WrapupFallbackTests(unittest.TestCase):
         with mock.patch("bot.wrapup.messages_sent_today", return_value=34), \
              mock.patch("bot.wrapup.average_per_day", return_value=56.2), \
              mock.patch("bot.wrapup.github.configured", return_value=False), \
-             mock.patch("bot.wrapup.lastfm.scrobbles_today", return_value=66), \
+             mock.patch("bot.wrapup.listenbrainz.listens_today", return_value=66), \
              mock.patch("bot.wrapup.remember_facts"), \
              mock.patch("bot.wrapup.complete", return_value=None):
             out = wrapup.build_wrapup_message()
