@@ -82,7 +82,7 @@ DAILY_WRAPUP_DM = os.getenv("DAILY_WRAPUP_DM", "21:30")
 # weekly jobs, "<mon|tue|wed|thu|fri|sat|sun> HH:MM" (amsterdam time):
 # a recap of the week's @matthias-day journal entries...
 WEEKLY_JOURNAL = os.getenv("WEEKLY_JOURNAL", "sun 18:00")
-# ...and a music insights recap from last.fm (needs LASTFM_*)
+# ...and a music insights recap from listenbrainz (needs LISTENBRAINZ_USER)
 WEEKLY_MUSIC = os.getenv("WEEKLY_MUSIC", "sun 18:30")
 
 # --- proactivity guardrails ---
@@ -109,10 +109,10 @@ WEEKEND_WEATHER_LOCATIONS = [
     n.strip() for n in os.getenv("WEEKEND_WEATHER_LOCATIONS", "").split(",") if n.strip()
 ]
 
-# --- last.fm (now playing; spotify can scrobble to it, no oauth app needed) ---
-# both optional - unset just disables the now_playing tool / wrap-up line
-LASTFM_API_KEY = os.getenv("LASTFM_API_KEY", "")
-LASTFM_USER = os.getenv("LASTFM_USER", "")
+# --- listenbrainz (now playing + music stats; his server pushes spotify's plays there) ---
+# just the username, reading listens and stats needs no token. optional - unset disables
+# now_playing, music_stats, the wrap-up's tracks line and the weekly music recap
+LISTENBRAINZ_USER = os.getenv("LISTENBRAINZ_USER", "").strip()
 
 # --- github (tool + notification watcher) ---
 # a CLASSIC personal access token (scopes: repo, notifications) - the

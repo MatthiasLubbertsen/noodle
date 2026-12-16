@@ -67,7 +67,7 @@ noodle/
     weather.py            # open-meteo forecasts (morning dm + get_weather tool), cloud cover
     holidays.py           # nager.date public holidays (morning dm + public_holidays tool)
     sky.py                # sunset "tonight's sky" dm + live aurora alerts, see 7j
-    lastfm.py             # last.fm now playing / tracks today (now_playing tool)
+    listenbrainz.py       # listenbrainz now playing / tracks today / top stats (now_playing, music_stats)
     github.py             # github rest calls (github tool, commit count)
     links.py              # link shortener api calls (links tool)
     github_watch.py       # new-notification diffing + persisted "seen" state
@@ -254,9 +254,9 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `get_weather` | forecast for any place; no place = matthias's own location, which outside a dm is only ever reported as "current location" | anyone |
 | `roll_dice` | roll dice in standard notation (d20, 2d6+3, coin = d2), up to 20 dice | anyone |
 | `public_holidays` | a country's public holidays (default NL), next 12 months or one year, marked day off or not (nager.date, no key) | anyone |
-| `now_playing` | what matthias is listening to, via last.fm scrobbles | matthias only |
+| `now_playing` | what matthias is listening to, via his listenbrainz listens | matthias only |
 | `message_stats` | his slack messages today + his all-time daily average (counts only) | anyone |
-| `music_stats` | his top artists / tracks / albums over a period (7 days to all time), via last.fm | matthias only |
+| `music_stats` | his top artists / tracks / albums over a listenbrainz stats range (this week to all time) | matthias only |
 | `run_code` | run python (numpy, pandas, matplotlib, scipy, sympy), javascript or a simulated bash shell (grep sed awk jq xan tar python3 js-exec sqlite3...; its /work folder persists between runs, and a github repo can be snapshotted into it at the start) in an isolated sandbox: calculations, data crunching, plots (sent to the dm as png), file conversions, text/data wrangling; no network | matthias only, dms only |
 | `play_game` | tictactoe, connect4, hangman, wordle, mastermind in a dm, only when he asks; the engine plays and keeps state, the board is attached automatically | matthias only, dms only |
 | `github` | read-only: his repos, a repo + branches/releases/ci runs, readme, file tree, read any file, commits + one commit, issues/prs + one with comments and changed files, stars + starred, issue/repo/code search, profiles, notifications, commits today | matthias only |
@@ -279,7 +279,7 @@ system prompt (wrapped in `<!-- if:NAME -->...<!-- endif:NAME -->` in `prompts/s
 and fills the "never write a tool's name" list with only the tools that exist, and the background
 jobs that need them don't start. so the model never offers or promises something that isn't there.
 - `GITHUB_TOKEN` -> `github` (and the notification watcher)
-- `LASTFM_API_KEY` + `LASTFM_USER` -> `now_playing`, `music_stats`
+- `LISTENBRAINZ_USER` -> `now_playing`, `music_stats` (no token: reading listens and stats is public)
 - `FREEDOM_API_KEY` -> `freedom`, `start_freedom_session`, `schedule_freedom_session`
 - `LINKS_API_BASE` + `LINKS_API_KEY` (both) -> `links`
 - `HACKATIME_USERNAME` -> `hackatime` (and the milestone watcher); `HACKATIME_API_KEY` only if his stats aren't public
@@ -1008,9 +1008,9 @@ skips that piece, never breaks startup or a dm).
   `morning._without_greeting()` strips a leading "good morning (matthias)" if the
   model adds one anyway (a reply that is only a greeting falls back to the plain
   facts) - this fixed a double "good morning" in the morning dm.
-- **tools** (`bot/tools.py`): `get_weather` (any place; none = `WEATHER_DEFAULT_LOCATION`), `now_playing` (last.fm, since
-  matthias can't create more spotify apps - spotify scrobbling to last.fm
-  needs no oauth), `github` (read-only, 21 actions: repos/repo/branches/releases/
+- **tools** (`bot/tools.py`): `get_weather` (any place; none = `WEATHER_DEFAULT_LOCATION`), `now_playing` (listenbrainz, since
+  matthias can't create more spotify apps - his server pushes spotify's
+  playing-now and listens to listenbrainz; reading them needs no token), `github` (read-only, 21 actions: repos/repo/branches/releases/
   actions (ci runs)/readme/tree/file/commits/commit/issues/pulls/issue/stars/starred/
   search/search_repos/code_search/user/notifications/today; files are cut at 12k chars,
   trees at 300 paths; needs only the existing classic `repo` + `notifications` scopes;
@@ -1023,7 +1023,7 @@ skips that piece, never breaks startup or a dm).
   thread and ping is already persisted and embedded.
 - **end-of-day wrap-up** (`wrapup.py`, `DAILY_WRAPUP_DM`, default 21:30): a
   short persona message from slack message count, github commits today and
-  last.fm tracks today. it NEVER drafts or mentions the `@matthias-day`
+  listenbrainz tracks today. it NEVER drafts or mentions the `@matthias-day`
   recap - matthias writes that himself.
 - **weekly** (`weekly.py`, `_run_weekly()` in the scheduler): a recap of the
   last 7 days of `matthias_day` rows built only from those rows
@@ -1116,11 +1116,17 @@ or id (so "block only mopa5m with the social blocklist" works),
   (`count=1`, `messages.total`) is ever read. it is not stored in `state`, not
   passed to any tool, never used to read or post anything. unset = the count
   falls back to noodle's own narrower search. **do not use it anywhere else.**
-- **music insights** (`lastfm.top()`, `lastfm.scrobbles_between()`): the
-  `music_stats` tool (top artists/tracks/albums for 7day..overall) and a weekly
-  model-written recap (`weekly.build_music_recap()`, `WEEKLY_MUSIC`, default
-  `sun 18:30`: this week vs last week plays, top artists/tracks; facts also
-  saved to memory). `now_playing` and `music_stats` are matthias-only.
+- **music insights** (`bot/listenbrainz.py`, moved off last.fm in dec 2026 after
+  last.fm started answering 403): the `music_stats` tool (`listenbrainz.top()`,
+  listenbrainz's own stats api, ranges `this_week`..`all_time`; listenbrainz computes
+  those about once a day, so a 204 means "not computed yet" and the tool says so) and
+  a weekly model-written recap (`weekly.build_music_recap()`, `WEEKLY_MUSIC`, default
+  `sun 18:30`: this week vs last week plays, top artists/tracks; facts also saved to
+  memory). the recap and the wrap-up count straight from the raw listens
+  (`listenbrainz.listens_between()`, paged backwards 1000 at a time with `max_ts`)
+  because the stats api is per calendar week and a day behind; `top_of()` ranks
+  those listens. listenbrainz has no "total in a range" field like last.fm had, so
+  counting means fetching the listens. `now_playing` and `music_stats` are matthias-only.
 - **games** (`bot/games.py`, `play_game` tool): tictactoe, connect4, hangman,
   wordle, mastermind. matthias-only AND dm-only, enforced in code, and noodle
   never starts one itself (the prompt forbids suggesting one too). the engine
@@ -1605,7 +1611,7 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `AURORA_IN_QUIET_HOURS` | `1` (default): the live aurora alert ignores quiet hours (still capped); `0` respects them |
 | `QUIET_HOURS` / `PROACTIVE_DAILY_CAP` | no unprompted pings in `HH:MM-HH:MM` (default `23:00-07:30`), max per day (default 10) |
 | `WEATHER_LOCATIONS` / `WEATHER_DEFAULT_LOCATION` | PRIVATE, no defaults in code: morning dm places (comma separated) / get_weather default place |
-| `LASTFM_API_KEY` / `LASTFM_USER` | last.fm key + username; optional, enables `now_playing` |
+| `LISTENBRAINZ_USER` | listenbrainz username, no token; optional, enables `now_playing`, `music_stats`, the wrap-up tracks line and the weekly music recap |
 | `HACKATIME_USERNAME` / `HACKATIME_API_KEY` / `HACKATIME_POLL_SECONDS` | hackatime username or slack id (enables the tool + milestones); key only if stats aren't public; poll interval (600) |
 | `GITHUB_TOKEN` / `GITHUB_USER` / `GITHUB_POLL_SECONDS` | classic token (`repo`, `notifications`); optional, enables the github tool + watcher |
 | `WATCHED_CHANNEL_ID` | channel watched for joins/leaves; empty disables it |

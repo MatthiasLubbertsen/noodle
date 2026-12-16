@@ -12,8 +12,8 @@ TOOL_FEATURE = {
     "run_code": "sandbox",
     "github": "github",
     "links": "links",
-    "now_playing": "lastfm",
-    "music_stats": "lastfm",
+    "now_playing": "listenbrainz",
+    "music_stats": "listenbrainz",
     "freedom": "freedom",
     "start_freedom_session": "freedom",
     "schedule_freedom_session": "freedom",
@@ -32,8 +32,8 @@ def enabled(feature: str) -> bool:
         return enabled("typing")
     if feature == "github":
         return bool(config.GITHUB_TOKEN)
-    if feature == "lastfm":
-        return bool(config.LASTFM_API_KEY and config.LASTFM_USER)
+    if feature == "listenbrainz":
+        return bool(config.LISTENBRAINZ_USER)
     if feature == "freedom":
         return bool(config.FREEDOM_API_KEY)
     if feature == "hackatime":
