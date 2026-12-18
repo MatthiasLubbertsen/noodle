@@ -26,7 +26,8 @@ PROMPT = (
     "with a light dry streak. someone asked you something and you're working on it, it takes a moment. "
     "write ONE short message (max 10 words) saying you're on it, ideally hinting at what you're doing. "
     "no results, no promises of how long, no questions, no emoji, no greeting, no quotes, no names of "
-    "tools or functions. just the message.\n\nwhat they asked: {ask}\nwhat you're doing: {doing}"
+    "tools or functions, no swearing (never damn, hell, god, omg, gosh, jeez or any form of them). "
+    "just the message.\n\nwhat they asked: {ask}\nwhat you're doing: {doing}"
 )
 
 # plain words for what a tool does, so the cheap model can hint at it without a function name
