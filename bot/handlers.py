@@ -8,6 +8,7 @@ from openai import APIConnectionError
 
 from bot import fifty_days, matthias_day, mute, state
 from bot.chunk import chunk_response
+from bot.clean_words import scrub
 from bot.gate import should_reply_unprompted
 from bot.llm import ask_noodle
 from bot.memory import conv_key
@@ -184,7 +185,9 @@ def _process_locked(channel: str, prompt: str, thread_ts: str | None, key: str,
         # cap fragments so noodle never spams the channel
         # never post an empty message: slack rejects it (no_text) and the reply turned
         # into "oops, something went wrong". ask_noodle already retried once.
-        fragments = [f for f in chunk_response(reply) if f.strip()][:8]
+        # scrub again right before posting: the board a game adds after the reply, or any
+        # future path that skips _clean_reply, still can't carry a banned word
+        fragments = [f for f in (scrub(c) for c in chunk_response(reply)) if f.strip()][:8]
         if not fragments:
             logger.warning("empty reply for %s, sending a fallback instead", key)
             fragments = [random.choice(BLANK_REPLIES)]

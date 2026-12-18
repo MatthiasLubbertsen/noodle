@@ -8,10 +8,11 @@ from types import SimpleNamespace
 
 import config
 from bot import features, games, progress, state
+from bot.clean_words import RETRY_NOTE as SWEAR_NOTE, find_banned, scrub
 from bot.history_store import append_message_async, load_assistant_replies
 from bot.memory import trim_memory
 from bot.netlog import log_hcai
-from bot.slack_text import _clean_reply, repeats_recent_reply
+from bot.slack_text import _clean_reply, repeats_recent_reply, strip_reasoning
 from bot.tools import TOOLS, available_tools, run_tool
 from bot.tz import AMSTERDAM_TZ
 
@@ -323,6 +324,7 @@ def _ask_noodle(
     game_guard_used = False
     empty_retried = False
     dsml_retried = False
+    swear_retried = False
     force_tool = None
     for _ in range(MAX_TOOL_ROUNDS):
         if force_tool:
@@ -368,6 +370,15 @@ def _ask_noodle(
                     raw_content[:120],
                 )
                 continue
+            banned = find_banned(strip_reasoning(raw_content))
+            if banned and not swear_retried:
+                # a word matthias never wants to see (dec 18: "damn, getting a key to the
+                # kingdom?"). ask once more without it; if it slips again, _clean_reply's
+                # scrub takes it out below either way.
+                swear_retried = True
+                logger.warning("reply used a banned word (%s) - retrying once", ", ".join(banned))
+                messages = messages + [{"role": "system", "content": SWEAR_NOTE}]
+                continue
             final = _strip_group_ping(_strip_leaked_tool_names(_clean_reply(raw_content)))
             if not final.strip():
                 # nothing left to send: the model answered with no text at all, or our
@@ -410,7 +421,7 @@ def _ask_noodle(
         history.append(
             {
                 "role": "assistant",
-                "content": message.content or "",
+                "content": scrub(message.content or ""),
                 "tool_calls": [
                     {
                         "id": tc.id,

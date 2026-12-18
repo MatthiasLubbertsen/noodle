@@ -7,7 +7,8 @@ import datetime
 from bot import state
 from bot.history_store import append_message_async
 from bot.llm import _call_chat
-from bot.slack_text import _clean_reply
+from bot.clean_words import RETRY_NOTE, find_banned
+from bot.slack_text import _clean_reply, strip_reasoning
 from bot.tz import AMSTERDAM_TZ
 
 logger = logging.getLogger("noodle")
@@ -16,24 +17,37 @@ logger = logging.getLogger("noodle")
 def complete(prompt: str, max_tokens: int = 400, detail: str = "") -> str | None:
     """one-off persona completion (not part of any conversation's memory).
     tried twice (a scheduled dm can wait a few seconds; a blip shouldn't turn it into the
-    plain fallback). returns None if both fail or come back empty."""
-    for attempt in range(2):
+    plain fallback). returns None if both fail or come back empty. a reply with a banned word
+    (bot/clean_words.py) gets one extra try without it, and is scrubbed if it slips again
+    (real incident, dec 18: the promotion dm opened with "damn")."""
+    messages = [
+        {"role": "system", "content": state.SYSTEM_PROMPT},
+        {"role": "user", "content": prompt},
+    ]
+    swear_retried = False
+    attempt = 0
+    while attempt < 2:
         try:
             resp = _call_chat(
-                [
-                    {"role": "system", "content": state.SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
+                messages,
                 detail=detail or " ".join(prompt.split()[:4]),
                 max_tokens=max_tokens,
             )
-            text = _clean_reply(resp.choices[0].message.content or "")
+            raw = resp.choices[0].message.content or ""
+            banned = find_banned(strip_reasoning(raw))
+            if banned and not swear_retried:
+                swear_retried = True
+                logger.warning("one-off completion used a banned word (%s) - retrying once", ", ".join(banned))
+                messages = messages + [{"role": "system", "content": RETRY_NOTE}]
+                continue
+            text = _clean_reply(raw)
             if text:
                 return text
         except Exception:  # noqa: BLE001
             logger.exception("one-off completion failed (attempt %d)", attempt + 1)
         if attempt == 0:
             time.sleep(5)
+        attempt += 1
     return None
 
 
