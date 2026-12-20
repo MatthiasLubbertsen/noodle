@@ -13,7 +13,7 @@ from bot import features, games, hackatime, repo_fetch, sandbox, webfetch
 from bot import github as github_api
 from bot import links as links_api
 from bot.channels import with_join
-from bot import dice, lastfm
+from bot import dice, listenbrainz
 from bot.exa import web_answer
 from bot import freedom_tool
 from bot.freedom_tool import error_message as _freedom_error_message
@@ -483,7 +483,7 @@ TOOLS = [
             "name": "now_playing",
             "description": (
                 "what matthias is listening to right now (matthias only; plus the last few "
-                "tracks), from his last.fm scrobbles. use when asked what's "
+                "tracks), from his listenbrainz listens. use when asked what's "
                 "playing / what he's listening to."
             ),
             "parameters": {"type": "object", "properties": {}},
@@ -597,15 +597,17 @@ TOOLS = [
         "function": {
             "name": "music_stats",
             "description": (
-                "matthias's listening stats from last.fm (matthias only): his top "
+                "matthias's listening stats from listenbrainz (matthias only): his top "
                 "artists, tracks or albums over a period. use for 'what have i been "
-                "listening to this month', 'top artists this year' and the like."
+                "listening to this month', 'top artists this year' and the like. "
+                "this_week/this_month/this_year = so far, week/month/year = the previous "
+                "full one. listenbrainz updates these about once a day."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "kind": {"type": "string", "enum": ["artists", "tracks", "albums"], "description": "default artists"},
-                    "period": {"type": "string", "enum": ["7day", "1month", "3month", "6month", "12month", "overall"], "description": "default 7day"},
+                    "period": {"type": "string", "enum": list(listenbrainz.RANGES), "description": "default this_week"},
                     "limit": {"type": "integer", "description": "how many, default 10"},
                 },
             },
@@ -1001,8 +1003,8 @@ def _now_playing(user_id: str | None) -> str:
     if not _is_matthias(user_id):
         log_tool("now_playing", "", "unauthorized")
         return "only matthias can see what he's listening to."
-    result = lastfm.now_playing()
-    log_tool("now_playing", "", "success" if not result.startswith("last.fm") else "failed")
+    result = listenbrainz.now_playing()
+    log_tool("now_playing", "", "success" if not result.startswith("listenbrainz") else "failed")
     return result
 
 
@@ -1026,16 +1028,18 @@ def _music_stats(args: dict, user_id: str | None) -> str:
     if not _is_matthias(user_id):
         log_tool("music_stats", "", "unauthorized")
         return "only matthias can see his listening stats."
-    if not lastfm.configured():
-        return "last.fm isn't configured (LASTFM_API_KEY / LASTFM_USER missing)"
+    if not listenbrainz.configured():
+        return "listenbrainz isn't configured (LISTENBRAINZ_USER missing)"
     kind = args.get("kind") or "artists"
-    period = args.get("period") or "7day"
-    if kind not in ("artists", "tracks", "albums") or period not in lastfm.PERIODS:
-        return f"kind must be artists/tracks/albums and period one of {', '.join(lastfm.PERIODS)}"
-    lines = lastfm.top(kind, period, int(args.get("limit") or 10))
+    period = args.get("period") or "this_week"
+    if kind not in ("artists", "tracks", "albums") or period not in listenbrainz.RANGES:
+        return f"kind must be artists/tracks/albums and period one of {', '.join(listenbrainz.RANGES)}"
+    lines = listenbrainz.top(kind, period, int(args.get("limit") or 10))
     log_tool("music_stats", f"{kind} {period}", "failed" if lines is None else "success")
     if lines is None:
-        return "last.fm lookup failed, check logs"
+        return "listenbrainz lookup failed, check logs"
+    if not lines:
+        return f"listenbrainz has no {kind} stats for {period} yet (it computes them about once a day)"
     return f"top {kind} ({period}):\n" + "\n".join(f"{i}. {l}" for i, l in enumerate(lines, 1))
 
 

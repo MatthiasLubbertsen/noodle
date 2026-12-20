@@ -6,9 +6,11 @@ import urllib.request
 USER_AGENT = "noodle-slack-bot/1.0 (matthiaslubbertsen@gmail.com)"
 
 
-def get_json(url: str, params: dict | None = None, headers: dict | None = None, timeout: float = 10):
+def get_json(url: str, params: dict | None = None, headers: dict | None = None, timeout: float = 10,
+             allow_empty: bool = False):
     """GET a json endpoint and return the parsed body. raises on any failure -
-    callers decide how to degrade (every caller here is optional/best-effort)."""
+    callers decide how to degrade (every caller here is optional/best-effort).
+    allow_empty: an empty body (e.g. a 204) returns None instead of raising."""
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
@@ -16,7 +18,10 @@ def get_json(url: str, params: dict | None = None, headers: dict | None = None, 
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 # noaa sometimes serves its json padded with NUL bytes (seen live)
-                return json.loads(resp.read().rstrip(b"\x00").decode("utf-8"))
+                body = resp.read().rstrip(b"\x00")
+                if allow_empty and not body.strip():
+                    return None
+                return json.loads(body.decode("utf-8"))
         except (urllib.error.URLError, TimeoutError):
             if attempt == 2:
                 raise
