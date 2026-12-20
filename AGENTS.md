@@ -39,6 +39,7 @@ noodle/
     llm.py                # talks to the model, runs the tool loop
     tools.py              # tools the model can call (search, fetch, lookups)
     slack_text.py         # cleans incoming text, parses slack links, channel links
+    clean_words.py        # words noodle must never write (damn, hell, religious exclamations) + the guard, see 4
     directory.py          # flaron user/channel directory (no auth needed)
     memory.py             # per-conversation memory helpers (+ the stable dm key)
     history_store.py      # persistent + embedded memory (sqlite), semantic search
@@ -193,6 +194,19 @@ no nested `noodle/noodle` folder.
   every sentence, dropped entirely when someone is upset or needs real help);
   replies are kept SHORT (one or two sentences by default, longer only when asked); no baby-talk speech quirks (no `uwu`/`owo`/`:3`, no
   turning `r`/`l` into `w`, no `_giggles_`-style cute actions); they/them.
+- **banned words.** matthias never wants "damn" or "hell" in any form (dammit, goddamn,
+  hella, what the hell, minced/half-written ones like darn, heck, d*mn, h*ll), nor god,
+  jesus, christ, lord or anything religious as an exclamation (oh my god, omg, ong, on god,
+  gosh, jeez). real incident, dec 18: the admin watcher's promotion dm opened with "damn".
+  three layers: the rule in `prompts/system_prompt.md` (and the "on it" prompt in
+  `bot/progress.py`); `clean_words.find_banned()` on the model's raw text, after which
+  `llm.ask_noodle()` and `oneshot.complete()` ask once more with `clean_words.RETRY_NOTE`;
+  and `clean_words.scrub()`, which `slack_text.slack_format()` runs on everything noodle
+  posts (every model reply and every scheduled dm) and `handlers` runs again per fragment.
+  scrub rewrites common phrases ("what the hell" -> "what", "hell yeah" -> "yeah", "oh my
+  god" -> "wow") and deletes the rest, tidying punctuation only around what it removed. whole
+  words only (hello, shell, he'll, christmas, amsterdam pass); slack markup and urls are never
+  touched, link labels are. the word list is `_WORDS` in `bot/clean_words.py`.
 - the prompt tells the model to write its reply as one short chat message
   instead of splitting every thought onto its own line. a hard cap (`[:8]` fragments)
   still prevents the bot from spamming a channel if it ever writes an

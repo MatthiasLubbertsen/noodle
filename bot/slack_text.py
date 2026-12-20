@@ -4,6 +4,7 @@ import re
 
 import config
 from bot import state
+from bot.clean_words import scrub
 
 logger = logging.getLogger("noodle")
 
@@ -84,21 +85,27 @@ def _clean_text(text: str) -> str:
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
+def strip_reasoning(text: str) -> str:
+    """the model's text without any chain-of-thought / reasoning blocks."""
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.DOTALL | re.IGNORECASE)
+    return re.sub(r"<reasoning>.*?</reasoning>", "", text, flags=re.DOTALL | re.IGNORECASE)
+
+
 def _clean_reply(text: str) -> str:
     # never forward any chain-of-thought / reasoning to slack
     if not text:
         return ""
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
-    text = re.sub(r"<reasoning>.*?</reasoning>", "", text, flags=re.DOTALL | re.IGNORECASE)
-    return slack_format(_no_dashes(text.strip()))
+    return slack_format(_no_dashes(strip_reasoning(text).strip()))
 
 
 def slack_format(text: str) -> str:
     """slack formatting for ANY text noodle posts, model-written or not: github markdown and
     html turned into slack's own markup, urls as rich links. safe to run twice. real incident:
     a plain-text github fallback dm showed a bot comment's raw `### Screenshots <a href=...><img
-    src=...` and bare urls, because only model replies were ever cleaned."""
-    return _tidy_links(_slack_markdown(text or ""))
+    src=...` and bare urls, because only model replies were ever cleaned. it also scrubs the
+    words matthias never wants to see (bot/clean_words.py), so nothing noodle posts carries
+    them, whoever wrote it."""
+    return scrub(_tidy_links(_slack_markdown(text or "")))
 
 
 # html that shows up in github comments, readmes and the like. a fixed list of tag names, so
