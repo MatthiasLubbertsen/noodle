@@ -4,7 +4,7 @@ import threading
 import time
 
 import config
-from bot import admin_watch, features, github, github_watch, hackatime, hackatime_watch, proactive, release_watch, reminders, sky, state, uptime_watch, watch
+from bot import admin_watch, features, github, github_watch, hackatime, hackatime_watch, kiri_watch, proactive, release_watch, reminders, sky, state, uptime_watch, watch
 from bot.chunk import chunk_response
 from bot.history_store import append_message_async
 from bot.llm import _kind_for
@@ -251,6 +251,27 @@ def _send_release_notes() -> None:
         logger.exception("release notes failed")
 
 
+def _run_kiri_watcher() -> None:
+    """dm him once when kiri has its first stable 1.x release (bot/kiri_watch.py). held during quiet
+    hours (it's still waiting in the repo, nothing is lost); one-off, so no daily cap. marked as
+    announced right before the dm, so a failed dm is not retried. stops for good after that."""
+    time.sleep(30)  # let slack connect first
+    while not kiri_watch.done():
+        try:
+            release = kiri_watch.check()
+            if release:
+                while proactive.in_quiet_hours():
+                    time.sleep(60)
+                text = kiri_watch.compose_message(release)
+                kiri_watch.mark_announced(release["tag"])
+                _post_dm(text)
+                logger.info("kiri watch: %s announced", release["tag"])
+                return
+        except Exception:  # noqa: BLE001
+            logger.exception("kiri watch poll failed")
+        time.sleep(config.KIRI_POLL_SECONDS)
+
+
 # the night an aurora dm (forecast at sunset, or live) already went out: one per night
 _aurora_night = None
 
@@ -417,6 +438,7 @@ def start_daily_scheduler() -> None:
         threading.Thread(target=_run_hackatime_watcher, daemon=True).start()
     threading.Thread(target=_run_admin_watcher, daemon=True).start()
     threading.Thread(target=_send_release_notes, daemon=True).start()
+    threading.Thread(target=_run_kiri_watcher, daemon=True).start()
     threading.Thread(target=_run_reminder_poller, daemon=True).start()
     threading.Thread(target=_run_sky_tonight, daemon=True).start()
     threading.Thread(target=_run_aurora_watch, daemon=True).start()
