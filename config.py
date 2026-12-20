@@ -150,6 +150,9 @@ GITHUB_REPO = os.getenv("GITHUB_REPO", "MatthiasLubbertsen/noodle")
 # how often to check whether matthias got promoted to workspace admin (bot/admin_watch.py)
 ADMIN_POLL_SECONDS = int(os.getenv("ADMIN_POLL_SECONDS", "300"))
 
+# how often to check whether kiri (libracoder/kiri) has its first stable 1.x release (bot/kiri_watch.py)
+KIRI_POLL_SECONDS = int(os.getenv("KIRI_POLL_SECONDS", "21600"))
+
 # the "@matthias-day" usergroup: pinging it triggers a "messages sent today" recap.
 # matched by id (<!subteam^ID>); the label "matthias-day" is always matched
 # too as a fallback (catches a plain, unexpanded "@matthias-day" typed as
@@ -233,6 +236,7 @@ UPTIME_STATE_PATH = DATA_DIR / "uptime_state.json"
 HACKATIME_SEEN_PATH = DATA_DIR / "hackatime_seen.json"
 ADMIN_SEEN_PATH = DATA_DIR / "admin_seen.json"
 RELEASE_SEEN_PATH = DATA_DIR / "release_seen.json"
+KIRI_SEEN_PATH = DATA_DIR / "kiri_seen.json"
 PROACTIVE_STATE_PATH = DATA_DIR / "proactive_state.json"
 MORNING_STATE_PATH = DATA_DIR / "morning_sent.json"
 GAMES_STATE_PATH = DATA_DIR / "games.json"
