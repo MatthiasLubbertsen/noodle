@@ -97,6 +97,7 @@ noodle/
     test_rtm.py           # bot/rtm.py against fake_slack: connect, ping, typing, reconnect_url, expired session
     test_handlers.py      # bot/handlers.py with a real WebClient against fake_slack, only the model stubbed
     test_text.py, test_dice_reminders.py, test_sky.py, test_hackatime_watch.py
+    test_watch.py         # bot/watch.py: join ephemeral + opt-in button, the old auto-add mode, the button's action handler
   .github/                # workflows: docker.yml (gates on tests.yml, then builds/pushes images), tests.yml (python tests, lint, sandbox syntax, compose check), dependabot.yml
   scripts/
     backfill_matthias_day.py  # one-time: backfill historical pings into memory
@@ -1122,8 +1123,8 @@ or id (so "block only mopa5m with the social blocklist" works),
   when the model call itself fails or drops something that must be verbatim (a
   link, a mention). NOT converted on purpose: the two error fallbacks in
   `handlers.py` (the model is the thing that's down), the machine-log lines in
-  `LOGS_CHANNEL_ID`, and the `JOIN_EPHEMERAL_MESSAGE` template (matthias's own
-  words, from `.env`).
+  `LOGS_CHANNEL_ID`, and the `JOIN_EPHEMERAL_MESSAGE` template and the
+  `JOIN_BUTTON_*` strings (matthias's own words, from `.env`).
 - **`MATTHIAS_USER_TOKEN`** is matthias's own xoxp token (`search:read`). it is
   used for ONE thing only: `stats._counting_client()` counts today's messages
   with it so private channels and dms are included, and only the total
@@ -1522,17 +1523,37 @@ from `_run_code` if that should change). it needs no credential, so it is always
   (wired in `build_app()`) call into `bot/watch.py`. both handlers ignore
   everything outside `WATCHED_CHANNEL_ID` and ignore noodle's own
   join/leave. if `WATCHED_CHANNEL_ID` is unset the feature is a no-op.
-- on join: `bot/usergroups.py` (`ensure_member()`) adds the person to
-  `MATTHIAS_DAY_GROUP_ID` (fetches current members via
+- on join (`JOIN_GROUP_MODE=button`, the default): nobody is added to
+  `MATTHIAS_DAY_GROUP_ID`. one line ("`<@user> joined <#channel> :yay:`") is
+  logged to `LOGS_CHANNEL_ID`, then an ephemeral message (`chat_postEphemeral`,
+  `user=<the person who just joined>` - visible only to them) welcomes them
+  in, from `JOIN_EPHEMERAL_MESSAGE` with `{user}` substituted for a real
+  `<@USERID>` mention, as a section block plus one button (`JOIN_BUTTON_LABEL`,
+  action_id `watch.JOIN_GROUP_ACTION`); `text` is kept as the fallback. it is
+  sent with noodle's own user token like everything else, never a bot identity.
+  matthias's reason: he invites ~100 people at once and doesn't want them all
+  subscribed to pings.
+- the button: `watch.handle_join_group_action()` (registered with
+  `application.action()` in `build_app()`) acks first, takes the user ONLY from
+  the payload's `user.id` (the button carries no value, so nothing can be
+  forged for someone else), calls `ensure_member()` and answers through the
+  action's `response_url` (`respond`): added / already = the ephemeral is
+  replaced by the welcome + `JOIN_BUTTON_ADDED_MESSAGE` /
+  `JOIN_BUTTON_ALREADY_MESSAGE` (button gone); failed = a second ephemeral
+  with `JOIN_BUTTON_FAILED_MESSAGE`, so the button stays for another try.
+  added and failed each log one line to `LOGS_CHANNEL_ID`; "already" doesn't.
+- `JOIN_GROUP_MODE=auto` is the old behaviour: `ensure_member()` on join, the
+  log line says "and got added to the ping group", no button.
+- `bot/usergroups.py` (`ensure_member()`) fetches current members via
   `usergroups.users.list`, appends, then `usergroups.users.update` with the
   full new list - that's how the slack api works, it replaces the whole
-  membership, there's no "append one user" call). ONE combined message
-  ("`<@user> joined <#channel> and got added to the @matthias-day ping
-  group.`") is logged to `LOGS_CHANNEL_ID`, covering both the channel join
-  and the group add. then an ephemeral message (`chat_postEphemeral`,
-  `user=<the person who just joined>` - visible only to them, nobody else in
-  the channel sees it) welcomes them in, from `JOIN_EPHEMERAL_MESSAGE`, with
-  `{user}` substituted for a real `<@USERID>` mention of them.
+  membership, there's no "append one user" call. because of that, every change
+  runs under one lock (`usergroups._LOCK`): two clicks (or joins/leaves) at the
+  same moment would otherwise each write their own copy and drop the other.
+- a mass invite: every joiner is handled on its own, each slack call is in its
+  own try/except and nothing is retried, so a rate-limited
+  `chat.postEphemeral` costs that one person their welcome/button and is one
+  log line, it never blocks the others or hammers the api.
 - on leave: `ensure_not_member()` removes the person from the usergroup only
   if they were actually in it (refuses to ever empty a usergroup down to
   zero members - slack's api isn't meant for that). again ONE combined
@@ -1540,7 +1561,8 @@ from `_run_code` if that should change). it needs no credential, so it is always
 - needs `usergroups:read` + `usergroups:write` scopes on `SLACK_USER_TOKEN`,
   and the slack app must have `member_joined_channel` /
   `member_left_channel` subscribed as events (workspace/app-level config,
-  not something this repo controls).
+  not something this repo controls). the button needs **Interactivity**
+  switched on for the app (socket mode: no request url) or clicks never arrive.
 
 ### 8b. presence + typing indicator (`bot/rtm.py`)
 bolt/socket mode can't show the green dot or "typing...", the real web client does both over
@@ -1625,6 +1647,9 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `WATCHED_CHANNEL_ID` | channel watched for joins/leaves; empty disables it |
 | `LOGS_CHANNEL_ID` | where join/leave + usergroup changes get logged |
 | `JOIN_EPHEMERAL_MESSAGE` | ephemeral nudge template, `{user}` = the new member |
+| `JOIN_GROUP_MODE` | `button` (default): the welcome gets an opt-in button for the ping group, nobody is auto-added; `auto`: every joiner is added on join, see 8 |
+| `JOIN_BUTTON_LABEL` | label of that button (default `ping me for the daily update`, max 75 characters) |
+| `JOIN_BUTTON_ADDED_MESSAGE` / `JOIN_BUTTON_ALREADY_MESSAGE` / `JOIN_BUTTON_FAILED_MESSAGE` | what the person who clicked sees: added, already in it, failed |
 | `KUMA_URL` | his uptime kuma, a base url noodle can reach directly (internal address best); set = the uptime watcher is on, see 7o |
 | `KUMA_USERNAME` / `KUMA_PASSWORD` | only if kuma has authentication on (his has it off): a login without 2fa |
 | `UPTIME_POLL_SECONDS` / `UPTIME_DOWN_MINUTES` | how often to read kuma (60), minutes a monitor must stay down before the dm (5) |
