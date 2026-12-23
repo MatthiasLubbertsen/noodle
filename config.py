@@ -219,6 +219,30 @@ LOGS_CHANNEL_ID = os.getenv("LOGS_CHANNEL_ID", "")
 JOIN_EPHEMERAL_MESSAGE = os.getenv(
     "JOIN_EPHEMERAL_MESSAGE", "hey {user}, welcome! say hi and introduce yourself :)"
 )
+# what happens with the @matthias-day ping group when someone joins the watched channel:
+# "button" (default) = nobody is added, the ephemeral above gets a button to opt in;
+# "auto" = the old behaviour, every joiner is added right away (no button).
+JOIN_GROUP_MODE = os.getenv("JOIN_GROUP_MODE", "button").strip().lower()
+# the button's label (slack cuts it off at 75 characters)
+JOIN_BUTTON_LABEL = os.getenv("JOIN_BUTTON_LABEL", "ping me for the daily update")
+# what the person who clicked gets to see (only them): added, already in it, or it failed
+JOIN_BUTTON_ADDED_MESSAGE = os.getenv(
+    "JOIN_BUTTON_ADDED_MESSAGE", "done, you're in the ping group now :)"
+)
+JOIN_BUTTON_ALREADY_MESSAGE = os.getenv(
+    "JOIN_BUTTON_ALREADY_MESSAGE", "you're already in the ping group :)"
+)
+JOIN_BUTTON_FAILED_MESSAGE = os.getenv(
+    "JOIN_BUTTON_FAILED_MESSAGE", "that didn't work, try the button again in a bit"
+)
+
+# --- one-off mass invite (bot/invite.py) ---
+# at INVITE_AT ("YYYY-MM-DD HH:MM", amsterdam time) noodle invites INVITE_USERS (comma separated
+# user ids) to INVITE_CHANNEL_ID (default: the watched channel) with its own account, once, in
+# small batches. needs channels:write on SLACK_USER_TOKEN. any of the three empty = off.
+INVITE_AT = os.getenv("INVITE_AT", "")
+INVITE_USERS = os.getenv("INVITE_USERS", "")
+INVITE_CHANNEL_ID = os.getenv("INVITE_CHANNEL_ID", "") or WATCHED_CHANNEL_ID
 
 # --- paths ---
 SYSTEM_PROMPT_PATH = BASE_DIR / "prompts" / "system_prompt.md"
@@ -232,6 +256,8 @@ GITHUB_SEEN_PATH = DATA_DIR / "github_seen.json"
 UPTIME_STATE_PATH = DATA_DIR / "uptime_state.json"
 HACKATIME_SEEN_PATH = DATA_DIR / "hackatime_seen.json"
 ADMIN_SEEN_PATH = DATA_DIR / "admin_seen.json"
+# mass invites already sent (bot/invite.py), so a restart never invites twice
+INVITE_DONE_PATH = DATA_DIR / "invite_done.json"
 RELEASE_SEEN_PATH = DATA_DIR / "release_seen.json"
 PROACTIVE_STATE_PATH = DATA_DIR / "proactive_state.json"
 MORNING_STATE_PATH = DATA_DIR / "morning_sent.json"

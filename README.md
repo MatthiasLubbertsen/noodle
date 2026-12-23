@@ -48,11 +48,12 @@ speaks in a warm, casual, lowercase style, like a good friend texting.
 - ignore any message that starts with `# ` (a hash and a space), always,
   no matter what.
 - watch one channel (`WATCHED_CHANNEL_ID`) for people joining/leaving: on
-  join it adds them to the `@matthias-day` usergroup, logs it (one message,
-  channel join + group add together) to `LOGS_CHANNEL_ID`, and welcomes them
-  with an ephemeral message (visible only to them) mentioning them
-  (`JOIN_EPHEMERAL_MESSAGE`). on leave it removes them from the usergroup if
-  they were in it and logs that too, again as one message.
+  join it logs it to `LOGS_CHANNEL_ID` and welcomes them with an ephemeral
+  message (visible only to them) mentioning them (`JOIN_EPHEMERAL_MESSAGE`),
+  with a button to opt into the `@matthias-day` usergroup; nobody is added
+  unless they click it (`JOIN_GROUP_MODE=auto` brings back adding everyone on
+  join). on leave it removes them from the usergroup if they were in it and
+  logs that too, as one message.
 - search slack for old messages and fetch the real text of a single message by
   its link.
 - look up users, channels, apps, emoji and commands by id or by name using the
@@ -151,6 +152,7 @@ noodle/
     tz.py              # shared Europe/Amsterdam timezone constant
     usergroups.py      # add/remove a user from a slack usergroup
     watch.py           # channel join/leave analytics + automations
+    invite.py          # one-off timed mass invite to a channel
     matthias_day.py    # clean + persist @matthias-day recap pings into memory
     reminders.py       # scheduled reminders: sqlite store + recurrence math
     freedom.py         # calls matthias's self-hosted freedom.to api
@@ -345,6 +347,10 @@ docker compose exec noodle python -m scripts.backfill_embeddings
 | `WATCHED_CHANNEL_ID` | channel to watch for joins/leaves; empty disables the feature |
 | `LOGS_CHANNEL_ID` | where join/leave + usergroup changes get logged |
 | `JOIN_EPHEMERAL_MESSAGE` | ephemeral nudge template, `{user}` = the new member |
+| `JOIN_GROUP_MODE` | `button` (default): joiners get an opt-in button for the `@matthias-day` ping group on the welcome; `auto`: every joiner is added right away |
+| `JOIN_BUTTON_LABEL` | the button's label (default `ping me for the daily update`, max 75 characters) |
+| `JOIN_BUTTON_ADDED_MESSAGE` / `JOIN_BUTTON_ALREADY_MESSAGE` / `JOIN_BUTTON_FAILED_MESSAGE` | what the person who clicked sees: added, already in the group, or it failed |
+| `INVITE_AT` / `INVITE_USERS` / `INVITE_CHANNEL_ID` | one-off mass invite: at `YYYY-MM-DD HH:MM` (amsterdam) noodle invites those user ids (comma separated) to the channel (default `WATCHED_CHANNEL_ID`), once, 5 at a time; `INVITE_AT` or `INVITE_USERS` empty = off |
 | `LOG_LEVEL` | optional, default `INFO`; `DEBUG` also logs full python tracebacks (otherwise a failure is one line) |
 
 every scheduled/dated thing noodle does runs in Europe/Amsterdam time,
@@ -363,6 +369,8 @@ hardcoded (not an env var).
   on `SLACK_USER_TOKEN`, and the slack app must have the
   `member_joined_channel` / `member_left_channel` events subscribed (event
   subscriptions are configured in the slack app settings, not in this repo).
+  the opt-in button also needs **Interactivity** switched on for the app
+  (Interactivity & Shortcuts; no request url needed in socket mode).
 - memory search is built against hack club ai's embeddings proxy
   (`docs.ai.hackclub.com/api/embeddings.html`), hit at `AI_ENDPOINT +
   "/embeddings"` using `OPENAI_API_KEY`. the default `EMBEDDING_MODEL`
