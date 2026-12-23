@@ -58,6 +58,7 @@ noodle/
     tz.py                 # shared Europe/Amsterdam timezone constant
     usergroups.py         # add/remove a user from a slack usergroup
     watch.py              # channel join/leave analytics + automations
+    invite.py             # one-off timed mass invite to a channel (INVITE_AT), see 8a
     matthias_day.py       # clean + persist @matthias-day recap pings into memory
     fifty_days.py         # links each @matthias-day recap into his 50 days goal thread, see 6c
     reminders.py          # scheduled reminders: sqlite store + recurrence math
@@ -97,6 +98,7 @@ noodle/
     test_rtm.py           # bot/rtm.py against fake_slack: connect, ping, typing, reconnect_url, expired session
     test_handlers.py      # bot/handlers.py with a real WebClient against fake_slack, only the model stubbed
     test_text.py, test_dice_reminders.py, test_sky.py, test_hackatime_watch.py
+    test_invite.py        # bot/invite.py: batches, already-in/failed users, once only, too late
     test_watch.py         # bot/watch.py: join ephemeral + opt-in button, the old auto-add mode, the button's action handler
   .github/                # workflows: docker.yml (gates on tests.yml, then builds/pushes images), tests.yml (python tests, lint, sandbox syntax, compose check), dependabot.yml
   scripts/
@@ -1564,6 +1566,20 @@ from `_run_code` if that should change). it needs no credential, so it is always
   not something this repo controls). the button needs **Interactivity**
   switched on for the app (socket mode: no request url) or clicks never arrive.
 
+### 8a. one-off mass invite (`bot/invite.py`)
+- matthias's ask (his slackiversary): invite a list of people to `#matthias` at a set time. with
+  `INVITE_AT` (`YYYY-MM-DD HH:MM`, amsterdam) and `INVITE_USERS` (comma separated ids) set, a
+  scheduler thread (`invite.run()`) waits for that moment and calls `conversations.invite` with
+  noodle's own token on `INVITE_CHANNEL_ID` (default `WATCHED_CHANNEL_ID`). needs `channels:write`.
+- 5 ids per call with `force=true` (someone already in the channel or deactivated doesn't cancel
+  the rest), 6 seconds between calls: each joiner in the watched channel also triggers a log line
+  and the welcome ephemeral (8), and all at once would hit slack's rate limits. a rate-limited
+  call waits `Retry-After` and is tried once more, never in a loop.
+- once only: `time|channel` is written to `data/invite_done.json` BEFORE inviting (a crash drops
+  the rest instead of inviting twice); a container that comes up more than 6 hours late skips it.
+  one summary line goes to `LOGS_CHANNEL_ID` (how many, who was already in, who failed and why).
+  to cancel a planned one: empty `INVITE_AT` in `.env` and recreate the container.
+
 ### 8b. presence + typing indicator (`bot/rtm.py`)
 bolt/socket mode can't show the green dot or "typing...", the real web client does both over
 its own (undocumented) websocket. with `SLACK_WEB_TOKEN` (xoxc) + `SLACK_WEB_COOKIE` (the `d`
@@ -1647,6 +1663,7 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `WATCHED_CHANNEL_ID` | channel watched for joins/leaves; empty disables it |
 | `LOGS_CHANNEL_ID` | where join/leave + usergroup changes get logged |
 | `JOIN_EPHEMERAL_MESSAGE` | ephemeral nudge template, `{user}` = the new member |
+| `INVITE_AT` / `INVITE_USERS` / `INVITE_CHANNEL_ID` | one-off mass invite, see 8a: when (`YYYY-MM-DD HH:MM`, amsterdam), who (comma separated ids), where (default `WATCHED_CHANNEL_ID`); unset = off |
 | `JOIN_GROUP_MODE` | `button` (default): the welcome gets an opt-in button for the ping group, nobody is auto-added; `auto`: every joiner is added on join, see 8 |
 | `JOIN_BUTTON_LABEL` | label of that button (default `ping me for the daily update`, max 75 characters) |
 | `JOIN_BUTTON_ADDED_MESSAGE` / `JOIN_BUTTON_ALREADY_MESSAGE` / `JOIN_BUTTON_FAILED_MESSAGE` | what the person who clicked sees: added, already in it, failed |

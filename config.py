@@ -236,6 +236,14 @@ JOIN_BUTTON_FAILED_MESSAGE = os.getenv(
     "JOIN_BUTTON_FAILED_MESSAGE", "that didn't work, try the button again in a bit"
 )
 
+# --- one-off mass invite (bot/invite.py) ---
+# at INVITE_AT ("YYYY-MM-DD HH:MM", amsterdam time) noodle invites INVITE_USERS (comma separated
+# user ids) to INVITE_CHANNEL_ID (default: the watched channel) with its own account, once, in
+# small batches. needs channels:write on SLACK_USER_TOKEN. any of the three empty = off.
+INVITE_AT = os.getenv("INVITE_AT", "")
+INVITE_USERS = os.getenv("INVITE_USERS", "")
+INVITE_CHANNEL_ID = os.getenv("INVITE_CHANNEL_ID", "") or WATCHED_CHANNEL_ID
+
 # --- paths ---
 SYSTEM_PROMPT_PATH = BASE_DIR / "prompts" / "system_prompt.md"
 LOG_DIR = BASE_DIR / "logs"
@@ -248,6 +256,8 @@ GITHUB_SEEN_PATH = DATA_DIR / "github_seen.json"
 UPTIME_STATE_PATH = DATA_DIR / "uptime_state.json"
 HACKATIME_SEEN_PATH = DATA_DIR / "hackatime_seen.json"
 ADMIN_SEEN_PATH = DATA_DIR / "admin_seen.json"
+# mass invites already sent (bot/invite.py), so a restart never invites twice
+INVITE_DONE_PATH = DATA_DIR / "invite_done.json"
 RELEASE_SEEN_PATH = DATA_DIR / "release_seen.json"
 PROACTIVE_STATE_PATH = DATA_DIR / "proactive_state.json"
 MORNING_STATE_PATH = DATA_DIR / "morning_sent.json"

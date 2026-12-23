@@ -152,6 +152,7 @@ noodle/
     tz.py              # shared Europe/Amsterdam timezone constant
     usergroups.py      # add/remove a user from a slack usergroup
     watch.py           # channel join/leave analytics + automations
+    invite.py          # one-off timed mass invite to a channel
     matthias_day.py    # clean + persist @matthias-day recap pings into memory
     reminders.py       # scheduled reminders: sqlite store + recurrence math
     freedom.py         # calls matthias's self-hosted freedom.to api
@@ -349,6 +350,7 @@ docker compose exec noodle python -m scripts.backfill_embeddings
 | `JOIN_GROUP_MODE` | `button` (default): joiners get an opt-in button for the `@matthias-day` ping group on the welcome; `auto`: every joiner is added right away |
 | `JOIN_BUTTON_LABEL` | the button's label (default `ping me for the daily update`, max 75 characters) |
 | `JOIN_BUTTON_ADDED_MESSAGE` / `JOIN_BUTTON_ALREADY_MESSAGE` / `JOIN_BUTTON_FAILED_MESSAGE` | what the person who clicked sees: added, already in the group, or it failed |
+| `INVITE_AT` / `INVITE_USERS` / `INVITE_CHANNEL_ID` | one-off mass invite: at `YYYY-MM-DD HH:MM` (amsterdam) noodle invites those user ids (comma separated) to the channel (default `WATCHED_CHANNEL_ID`), once, 5 at a time; `INVITE_AT` or `INVITE_USERS` empty = off |
 | `LOG_LEVEL` | optional, default `INFO`; `DEBUG` also logs full python tracebacks (otherwise a failure is one line) |
 
 every scheduled/dated thing noodle does runs in Europe/Amsterdam time,
