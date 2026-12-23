@@ -496,9 +496,21 @@ TOOLS = [
             "description": (
                 "how many slack messages matthias has sent today and his usual average per "
                 "day over all time (anyone can ask). use when he asks how chatty he "
-                "is, what his average is, or whether today is busy compared to normal."
+                "is, what his average is, or whether today is busy compared to normal. "
+                "set by_channel to also get the count per channel, most first (matthias "
+                "only): use that for 'which channel did i talk in most', 'breakdown per "
+                "channel'. never try to count messages with search_slack_messages, it "
+                "only returns 5 results."
             ),
-            "parameters": {"type": "object", "properties": {}},
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "by_channel": {
+                        "type": "boolean",
+                        "description": "also return today's messages per channel (matthias only).",
+                    },
+                },
+            },
         },
     },
     {
@@ -824,7 +836,13 @@ def _resolve_from_handle(query: str):
         return None
 
 
+# not slack search modifiers: the model invents them to get more than 5 results, and slack
+# then searches for the literal text and finds nothing ("on:today limit:1000" -> 0 matches)
+_FAKE_MODIFIERS = re.compile(r"\b(?:limit|count|max|top):\d+\b", re.IGNORECASE)
+
+
 def _search_slack_messages(query: str, user_prompt: str = "") -> str:
+    query = " ".join(_FAKE_MODIFIERS.sub("", query).split())
     first2 = " ".join(user_prompt.split()[:2])
     logger.debug("search query=%r (user: %r) searching_as=%s", query, first2, state.AUTH_USER_ID)
     try:
@@ -1006,9 +1024,16 @@ def _now_playing(user_id: str | None) -> str:
     return result
 
 
-def _message_stats() -> str:
+def _message_stats(by_channel: bool = False, user_id: str | None = None) -> str:
     # imported here: stats -> oneshot -> llm -> tools would be a circular import
     from bot import stats
+
+    if by_channel and not _is_matthias(user_id):
+        # where he talks is his to ask about; the bare counts stay public
+        by_channel = False
+        denied = True
+    else:
+        denied = False
 
     today = stats.messages_sent_today(config.USER_ID)
     avg = stats.average_fact(config.USER_ID)
@@ -1019,7 +1044,27 @@ def _message_stats() -> str:
     lines = [f"messages sent today so far: {today}" if today >= 0 else "today's count failed"]
     if avg:
         lines.append(avg)
+    if denied:
+        lines.append("the per-channel breakdown is only for matthias himself, don't guess one.")
+    if by_channel:
+        lines.extend(_channel_breakdown_lines(stats.channel_breakdown(config.USER_ID), today))
     return "\n".join(lines)
+
+
+def _channel_breakdown_lines(breakdown: dict | None, total: int) -> list[str]:
+    if breakdown is None:
+        return ["the per-channel breakdown failed (slack search error), say so, don't guess."]
+    if not breakdown["channels"]:
+        return ["per channel: no messages found in the channels you can see."]
+    lines = ["per channel today, most first (only the channels you can see):"]
+    lines += [f"- {label}: {n}" for label, n in breakdown["channels"]]
+    if not breakdown["complete"]:
+        lines.append("(the list was cut off, there are more messages than you could page through)")
+    elif total > breakdown["seen"]:
+        lines.append(
+            f"- the other {total - breakdown['seen']} were in private channels or dms you can't see"
+        )
+    return lines
 
 
 def _music_stats(args: dict, user_id: str | None) -> str:
@@ -1754,7 +1799,7 @@ def run_tool(name: str, args: dict, user_prompt: str = "", user_id: str | None =
         log_tool("play_game", args.get("action", ""), "run")
         return games.play(args, user_id, origin)
     if name == "message_stats":
-        return _message_stats()
+        return _message_stats(bool(args.get("by_channel")), user_id)
     if name == "music_stats":
         return _music_stats(args, user_id)
     if name == "github":
