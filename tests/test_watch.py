@@ -30,6 +30,7 @@ class _Base(unittest.TestCase):
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
+        watch._recent_joins.clear()
 
     def logged(self):
         return [c.kwargs["text"] for c in self.client.chat_postMessage.call_args_list]
@@ -85,6 +86,15 @@ class Join(_Base):
             self.join()
         button = self.client.chat_postEphemeral.call_args.kwargs["blocks"][-1]["elements"][0]
         self.assertEqual(len(button["text"]["text"]), 75)
+
+    def test_the_same_join_delivered_twice_is_welcomed_once(self):
+        self.join()
+        self.join()  # slack redelivered the event
+        self.assertEqual(self.client.chat_postEphemeral.call_count, 1)
+        self.assertEqual(len(self.logged()), 1)
+        with mock.patch.object(watch.time, "monotonic", return_value=watch.time.monotonic() + watch.JOIN_DEDUP_SECONDS + 1):
+            self.join()  # left and came back later
+        self.assertEqual(self.client.chat_postEphemeral.call_count, 2)
 
     def test_other_channels_and_noodle_itself_are_ignored(self):
         self.join(channel="COTHER")

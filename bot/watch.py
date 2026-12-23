@@ -1,4 +1,6 @@
 import logging
+import threading
+import time
 
 import config
 from bot import state
@@ -10,6 +12,24 @@ logger = logging.getLogger("noodle")
 JOIN_GROUP_ACTION = "join_ping_group"
 # slack refuses a button label over 75 characters
 _BUTTON_LABEL_MAX = 75
+
+# slack can deliver the same join event twice (a redelivery after a socket reconnect). one join
+# = one log line and one welcome, so a second join event for the same person within this many
+# seconds is dropped. leaving and coming back later still gets a fresh welcome.
+JOIN_DEDUP_SECONDS = 300
+_recent_joins: dict[str, float] = {}
+_recent_joins_lock = threading.Lock()
+
+
+def _already_handled(user: str) -> bool:
+    now = time.monotonic()
+    with _recent_joins_lock:
+        for uid in [u for u, t in _recent_joins.items() if now - t > JOIN_DEDUP_SECONDS]:
+            del _recent_joins[uid]
+        if user in _recent_joins:
+            return True
+        _recent_joins[user] = now
+        return False
 
 
 def _log(text: str) -> None:
@@ -32,6 +52,9 @@ def handle_member_joined_channel(event: dict) -> None:
         return
     logger.info("member_joined_channel event: user=%s channel=%s", user, channel)
     if not user or user == state.AUTH_USER_ID:
+        return
+    if _already_handled(user):
+        logger.info("duplicate member_joined_channel for %s, already welcomed", user)
         return
 
     # "button" (default): nobody is added on join, the ephemeral carries an opt-in button.

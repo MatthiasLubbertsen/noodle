@@ -1552,6 +1552,9 @@ from `_run_code` if that should change). it needs no credential, so it is always
   membership, there's no "append one user" call. because of that, every change
   runs under one lock (`usergroups._LOCK`): two clicks (or joins/leaves) at the
   same moment would otherwise each write their own copy and drop the other.
+- one join = one welcome: a second `member_joined_channel` for the same person within
+  `watch.JOIN_DEDUP_SECONDS` (300, in memory) is dropped, since slack can redeliver an event after a
+  socket reconnect. someone who leaves and rejoins later is welcomed again.
 - a mass invite: every joiner is handled on its own, each slack call is in its
   own try/except and nothing is retried, so a rate-limited
   `chat.postEphemeral` costs that one person their welcome/button and is one
