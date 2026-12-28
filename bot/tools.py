@@ -815,7 +815,7 @@ TOOLS = [
                 "following a track & trace code or tracking link he just sent; from then on noodle dms him by "
                 "itself when something changes. list = every parcel with its status right now (also for \"where's "
                 "my parcel?\"). untrack = stop following one, only when he asks. to rename one or add a "
-                "postcode, track the same code again."
+                "postcode or country, track the same code again."
             ),
             "parameters": {
                 "type": "object",
@@ -824,7 +824,9 @@ TOOLS = [
                     "code": {"type": "string", "description": "track: the code or the full link, exactly as he sent it"},
                     "carrier": {"type": "string", "enum": ["postnl", "dhl", "ampere"],
                                 "description": "track: only if he said which one, otherwise leave it out"},
-                    "postcode": {"type": "string", "description": "track: only if he gave one"},
+                    "postcode": {"type": "string", "description": "track: the postcode it's going to, only if he gave one"},
+                    "country": {"type": "string", "description": "track: two letter code of the country it's going to "
+                                "(\"HR\" for croatia), only for a parcel going abroad. postnl can't find those without it"},
                     "name": {"type": "string", "description": "track: what's in it, in his words (\"new keyboard\"), if he said so"},
                     "id": {"type": "string", "description": "untrack: the parcel's id from list"},
                 },
