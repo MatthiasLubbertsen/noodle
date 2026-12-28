@@ -207,12 +207,13 @@ def _check_hackatime() -> None:
             subscribed = []
         if config.LOGS_CHANNEL_ID not in subscribed:
             watch._log(hackatime_watch.log_line(name, before, hours))
-        if not subscribed:
-            continue
-        text = sailors_log.compose(name, hours)
+        texts = {}  # one for the logs channel (only he reads it), one shared by all the others
         for channel in subscribed:
+            to_him = channel == config.LOGS_CHANNEL_ID
             try:
-                _deliver(channel, None, text)
+                if to_him not in texts:
+                    texts[to_him] = sailors_log.compose(name, hours, to_him)
+                _deliver(channel, None, texts[to_him])
             except Exception:  # noqa: BLE001
                 logger.exception("sailors log post failed for %s in %s", name, channel)
 

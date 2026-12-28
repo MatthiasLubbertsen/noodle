@@ -1404,7 +1404,8 @@ dm with `files_upload_v2` (needs the `files:write` scope on noodle's token).
   (`_SAILORS_LOG_ASK`, same idea as 7h), since it makes noodle post where others read.
 - posting is `scheduler._check_hackatime()`, on the existing watcher's milestones (7k), so a new subscription
   starts at the next full hour and a jump over several hours is one post. one model-written text per hour,
-  shared by all subscribed channels; `compose()` uses a plain line if the model drops the hours or the name.
+  shared by all subscribed channels, except `LOGS_CHANNEL_ID`: matthias is alone in there, so it gets its own
+  text that talks to him ("you") instead of about him; `compose()` uses a plain line if the model drops the hours or the name.
 - the logs channel's plain line is skipped when that channel is subscribed to the project, so it never gets two
   messages for one hour. the old post in #matthias every 5 hours is removed: it never worked, a subscription replaces it.
 

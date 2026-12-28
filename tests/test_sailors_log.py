@@ -109,11 +109,11 @@ class Posting(Base):
             sent.append((channel, text))
 
         with mock.patch.object(hackatime_watch, "new_milestones", return_value=[("melon", before, hours)]), \
-                mock.patch.object(sailors_log, "compose", return_value="hour") as compose, \
+                mock.patch.object(sailors_log, "compose", side_effect=lambda n, h, to_him: "you" if to_him else "hour") as compose, \
                 mock.patch.object(scheduler, "_deliver", side_effect=deliver), \
                 mock.patch.object(scheduler.watch, "_log", side_effect=lambda t: sent.append((LOGS, "log"))):
             scheduler._check_hackatime()
-        self.assertLessEqual(compose.call_count, 1)
+        self.assertLessEqual(compose.call_count, 2)  # logs channel + everyone else
         return sent
 
     def test_no_subscriptions_is_only_the_log_line(self):
@@ -128,7 +128,7 @@ class Posting(Base):
     def test_no_double_messages(self):
         self.sub(OWN)
         self.sub(LOGS)
-        self.assertEqual(self.check(3, 4), [(OWN, "hour"), (LOGS, "hour")])
+        self.assertEqual(self.check(3, 4), [(OWN, "hour"), (LOGS, "you")])
 
     def test_one_failing_channel_does_not_stop_the_rest(self):
         self.sub(A)
@@ -145,6 +145,13 @@ class Compose(unittest.TestCase):
         self.assertEqual(self.write("7 hours into melon, send help"), "7 hours into melon, send help")
         for bad in (None, "17 hours on melon", "7 hours of something"):
             self.assertEqual(self.write(bad), "matthias is at 7h on melon now")
+
+    def test_talks_to_him_in_the_logs_channel(self):
+        with mock.patch.object(sailors_log, "complete", return_value=None) as complete:
+            self.assertEqual(sailors_log.compose("melon", 7, True), "you're at 7h on melon now")
+            self.assertIn("only reader", complete.call_args[0][0])
+            sailors_log.compose("melon", 7)
+            self.assertNotIn("only reader", complete.call_args[0][0])
 
 
 if __name__ == "__main__":

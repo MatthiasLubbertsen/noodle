@@ -141,11 +141,17 @@ def manage(args: dict) -> str:
         return f"that failed, nothing was changed: {exc}"
 
 
-def compose(name: str, hours: int) -> str:
-    """the post itself, in noodle's own voice."""
+def compose(name: str, hours: int, to_him: bool = False) -> str:
+    """the post itself, in noodle's own voice. to_him: matthias is the only one reading (the logs
+    channel), so noodle talks to him instead of telling other people about him."""
+    audience = (
+        "tell him in his private logs channel, where he's the only reader: talk straight to him as \"you\", "
+        "never about him as \"matthias\" or \"he\","
+        if to_him else "tell the people in a slack channel,"
+    )
     text = one_message(complete(
         f"matthias just reached {hours} hour{'' if hours == 1 else 's'} of coding in total on his project "
-        f"`{name}`. tell the people in a slack channel, in your own voice: ONE short sentence, "
+        f"`{name}`. {audience} in your own voice: ONE short sentence, "
         "a little proud or a little teasing, worded your own way and not like an automated "
         f"\"has now coded for\" notification. write the number as {hours} and the project name exactly as "
         "given. it's his all-time total, not today's. use ONLY these facts, don't guess what the project "
@@ -155,4 +161,5 @@ def compose(name: str, hours: int) -> str:
     ))
     if text and name.lower() in text.lower() and re.search(rf"(?<!\d){hours}(?!\d)", text):
         return text
-    return f"matthias is at {hours}h on {name} now"
+    who = "you're" if to_him else "matthias is"
+    return f"{who} at {hours}h on {name} now"
