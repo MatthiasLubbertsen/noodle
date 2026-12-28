@@ -1540,6 +1540,10 @@ from `_run_code` if that should change). it needs no credential, so it is always
 - **no keys.** these are the endpoints behind the carriers' own tracking pages, so they can change without notice:
   - postnl: `jouw.postnl.nl/track-and-trace/api/trackAndTrace/<code>-<country>-<postcode>`. an unknown code is a 200 with
     `colli: {}`. status comes from the scan codes (`observationCode`), the dutch sentence is only a fallback.
+    a parcel going abroad needs the destination `country` (tool arg, two letters) and that country's postcode;
+    without them it's looked up as `-NL-` with `PARCEL_POSTCODE` and comes back empty (real incident dec 28, a
+    packet abroad). foreign postcodes are only accepted with a non-nl country, and his own postcode is never
+    used for one.
   - dhl (ecommerce nl): `api-gw.dhlparcel.nl/track-trace?key=<code>+<postcode>`, documented by dhl. unknown = 404. a
     refused code + postcode is tried again without the postcode. dhl express (10 digits) is not covered.
   - ampère: **no lookup by code exists.** only the link from bol's shipping mail works: it redirects to

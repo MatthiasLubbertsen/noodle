@@ -74,10 +74,21 @@ def clean_code(value) -> str:
     return re.sub(r"[^A-Z0-9]", "", str(value or "").upper())
 
 
-def clean_postcode(value) -> str:
-    """'1234 ab' -> '1234AB', "" for anything that isn't a dutch postcode."""
+def clean_country(value) -> str:
+    """'hr' -> 'HR', "" for anything that isn't a two letter country code."""
+    cc = str(value or "").strip().upper()
+    return cc if re.fullmatch(r"[A-Z]{2}", cc) else ""
+
+
+def clean_postcode(value, country: str = "NL") -> str:
+    """'1234 ab' -> '1234AB'. for nl "" for anything that isn't a dutch postcode; abroad any short code
+    with a digit, without a leading country prefix ('HR-21000' -> '21000')."""
     pc = clean_code(value)
-    return pc if _POSTCODE.fullmatch(pc) else ""
+    if (country or "NL") == "NL":
+        return pc if _POSTCODE.fullmatch(pc) else ""
+    if pc.startswith(country) and pc[len(country):].isdigit():
+        pc = pc[len(country):]
+    return pc if re.fullmatch(r"(?=.*\d)[A-Z0-9]{3,10}", pc) else ""
 
 
 def _host_is(host: str, *domains: str) -> bool:
@@ -562,7 +573,14 @@ def track(args: dict, message: str = "") -> str:
     found = find_link(message) or find_link(raw)
     carrier = str(args.get("carrier") or "").lower().replace("è", "e")
     p = found or {"carrier": carrier, "code": clean_code(raw), "postcode": "", "country": "NL", "link": ""}
-    p["postcode"] = p["postcode"] or clean_postcode(args.get("postcode")) or clean_postcode(config.PARCEL_POSTCODE)
+    # a parcel abroad: postnl only finds it with the destination country + its postcode (real incident dec 28:
+    # a packet abroad was looked up as -NL- and came back empty)
+    country = clean_country(args.get("country"))
+    if country and not found:
+        p["country"] = country
+    p["country"] = p.get("country") or "NL"
+    home = clean_postcode(config.PARCEL_POSTCODE) if p["country"] == "NL" else ""
+    p["postcode"] = p["postcode"] or clean_postcode(args.get("postcode"), p["country"]) or home
     if not found:
         if raw.strip().lower().startswith("http"):
             return "that link isn't from postnl, dhl or ampère/bol, so it can't be followed."
@@ -607,6 +625,8 @@ def track(args: dict, message: str = "") -> str:
         same = next((x for x in items if (p["code"] and x["code"] == p["code"] and x["carrier"] == p["carrier"])
                      or (p["link"] and x["link"] == p["link"])), None)
         if same:
+            if country and not found:  # a postcode abroad is only ever right with its own country
+                same["country"] = p["country"]
             same.update({"name": name or same["name"], "postcode": p["postcode"] or same["postcode"],
                          "last": snap, "told": snap, "checked": now.isoformat()})
             entry = same

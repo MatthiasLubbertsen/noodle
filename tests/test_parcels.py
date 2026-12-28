@@ -53,6 +53,12 @@ class State(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
+    def spy(self, seen):
+        """a fake postnl that remembers what it was asked"""
+        p = mock.patch.object(parcels, "_postnl", side_effect=lambda q: seen.append(dict(q)) or snap("in_transit"))
+        p.start()
+        self.addCleanup(p.stop)
+
     def age(self, days):
         items = parcels._load()
         items[0]["changed"] = (NOW - datetime.timedelta(days=days)).isoformat()
@@ -220,6 +226,27 @@ class Track(State):
         self.assertNotIn("mailtoken", out)
         self.assertEqual([p["postcode"] for p in parcels._load()][0], "1234AB")
         self.assertEqual(parcels._load()[1]["link"], BOL)  # from his message, not the model's copy
+
+    def test_parcel_abroad_uses_its_country_and_postcode(self):
+        seen = []
+        self.spy(seen)
+        parcels.track({"code": "LW000000002NL", "carrier": "postnl"})  # no postcode yet: his own as before
+        parcels.track({"code": "LW000000002NL", "carrier": "postnl", "postcode": "DE-10115", "country": "de"})
+        self.assertEqual((seen[1]["country"], seen[1]["postcode"]), ("DE", "10115"))
+        self.assertEqual([(p["country"], p["postcode"]) for p in parcels._load()], [("DE", "10115")])
+        self.assertNotEqual(seen[0]["country"], "DE")
+
+    def test_foreign_postcode_needs_its_country(self):
+        self.assertEqual(parcels.clean_postcode("21000"), "")  # dutch rules without a country
+        self.assertEqual(parcels.clean_postcode("21000", "HR"), "21000")
+        self.assertEqual(parcels.clean_postcode("SW1A 1AA", "GB"), "SW1A1AA")
+        self.assertEqual(parcels.clean_postcode("abc", "DE"), "")
+        self.assertEqual(parcels.clean_country("Croatia"), "")
+        with mock.patch.object(config, "PARCEL_POSTCODE", "1234AB"):
+            seen = []
+            self.spy(seen)
+            parcels.track({"code": "LW000000001NL", "carrier": "postnl", "country": "HR"})
+        self.assertEqual(seen[0]["postcode"], "")  # his own postcode never goes with a parcel abroad
 
     def test_ampere_code_needs_the_link(self):
         for args in ({"code": "AMPBFSD00123456789"}, {"code": "123456789", "carrier": "ampere"}):
