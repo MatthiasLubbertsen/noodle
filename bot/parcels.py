@@ -80,6 +80,13 @@ def clean_country(value) -> str:
     return cc if re.fullmatch(r"[A-Z]{2}", cc) else ""
 
 
+def postcode_country(value) -> str:
+    """the country a postcode names itself, written the international way ('HR-21000', 'DE 10115'), else "".
+    real incident (dec 28): he wrote "HR-21000" without saying "croatia", so it was looked up as dutch."""
+    m = re.fullmatch(r"\s*([A-Za-z]{2})[\s-]+(\d[\dA-Za-z ]{2,9})\s*", str(value or ""))
+    return m.group(1).upper() if m and m.group(1).upper() != "NL" else ""
+
+
 def clean_postcode(value, country: str = "NL") -> str:
     """'1234 ab' -> '1234AB'. for nl "" for anything that isn't a dutch postcode; abroad any short code
     with a digit, without a leading country prefix ('HR-21000' -> '21000')."""
@@ -575,7 +582,7 @@ def track(args: dict, message: str = "") -> str:
     p = found or {"carrier": carrier, "code": clean_code(raw), "postcode": "", "country": "NL", "link": ""}
     # a parcel abroad: postnl only finds it with the destination country + its postcode (real incident dec 28:
     # a packet abroad was looked up as -NL- and came back empty)
-    country = clean_country(args.get("country"))
+    country = clean_country(args.get("country")) or postcode_country(args.get("postcode"))
     if country and not found:
         p["country"] = country
     p["country"] = p.get("country") or "NL"

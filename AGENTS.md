@@ -605,6 +605,13 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   be searched (never hydrated into live context) and, combined with the
   permalink dedup, this means a failed day just gets retried cleanly on the
   next backfill run instead of silently and permanently lost.
+- **a reply's tool calls are stored with it** (`tools` column, json, written by `llm._remember(..., tools=)` from
+  `history_store.tool_record()`) and `load_history()` replays them as the assistant `tool_calls` + `tool` messages
+  right before that reply. real incident (dec 28): after restarts the restored dm history held only bare claims
+  ("subscribed!", "tracked it again!") with no tool call anywhere, and the model copied the pattern: it said it
+  tracked/untracked a parcel three times without calling `parcels`. arguments whose name looks private (`postcode`,
+  `link`, `url`, `password`, `secret`, `token`, `key`) are never stored, and a result is cut to 400 characters.
+  only the reply's text is embedded; older rows have no `tools` and come back as before.
 - **dm continuity across restarts.** dms get one stable key regardless of
   slack's (occasionally recycled) dm channel id -
   `bot.memory.dm_conv_key()` → `f"dm:{USER_ID}"` - since there's only ever
@@ -1541,6 +1548,7 @@ from `_run_code` if that should change). it needs no credential, so it is always
   - postnl: `jouw.postnl.nl/track-and-trace/api/trackAndTrace/<code>-<country>-<postcode>`. an unknown code is a 200 with
     `colli: {}`. status comes from the scan codes (`observationCode`), the dutch sentence is only a fallback.
     a parcel going abroad needs the destination `country` (tool arg, two letters) and that country's postcode;
+    a postcode written the international way ("HR-21000") sets the country itself (`postcode_country()`).
     without them it's looked up as `-NL-` with `PARCEL_POSTCODE` and comes back empty (real incident dec 28, a
     packet abroad). foreign postcodes are only accepted with a non-nl country, and his own postcode is never
     used for one.
