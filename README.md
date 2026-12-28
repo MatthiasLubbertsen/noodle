@@ -337,7 +337,7 @@ docker compose exec noodle python -m scripts.backfill_embeddings
 | `QUIET_HOURS` / `PROACTIVE_DAILY_CAP` | no unprompted pings in `HH:MM-HH:MM` (default `23:00-07:30`) / max per day (default 10) |
 | `WEATHER_LOCATIONS` / `WEATHER_DEFAULT_LOCATION` | private, set in `.env` only: morning dm places (comma separated) / default place for `get_weather` |
 | `LASTFM_API_KEY` / `LASTFM_USER` | optional, enables `now_playing` |
-| `PARCEL_POSTCODE` / `PARCEL_POLL_SECONDS` | optional, private: the postcode your parcels go to, used when you only send a code (postnl mostly needs one); how often to check followed parcels (default 900) |
+| `PARCEL_POSTCODE` / `PARCEL_POLL_SECONDS` | optional, private: the postcode your parcels go to, used when you only send a code (postnl mostly needs one); how often to check followed parcels (default 900; every 3 minutes while one is out for delivery) |
 | `KUMA_URL` / `KUMA_USERNAME` / `KUMA_PASSWORD` | optional: your uptime kuma base url (an address noodle can reach directly, e.g. `http://uptime-kuma:3001`). noodle dms what went down (with kuma's real error message), what came back and what is still down, but only once something has been down for `UPTIME_DOWN_MINUTES` (default 5), so restarts and short blips stay quiet. username/password only if kuma has authentication on. unset = off |
 | `HACKATIME_USERNAME` / `HACKATIME_API_KEY` | optional: enables the public `hackatime` tool and hour milestones (every hour on a project in `LOGS_CHANNEL_ID`, every 5 in `MATTHIAS_DAY_CHANNEL_ID`); the key is only needed if your stats aren't public |
 | `GITHUB_TOKEN` / `GITHUB_USER` / `GITHUB_POLL_SECONDS` | optional classic token (`repo`, `notifications`): enables the `github` tool and the notification watcher |

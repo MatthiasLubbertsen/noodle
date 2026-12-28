@@ -282,6 +282,24 @@ class Poll(State):
             self.assertEqual(parcels.poll(), [])
         self.assertEqual(parcels.poll()[0]["last"]["status"], "gave_up")
 
+    def test_checked_more_often_while_out_for_delivery(self):
+        def due(status, minutes, dead=0):
+            with mock.patch.dict(parcels._tried, {1: 1000.0}), \
+                    mock.patch.object(parcels.time, "monotonic", return_value=1000.0 + minutes * 60):
+                return parcels._due({"id": 1, "last": snap(status), "dead": dead})
+
+        self.assertTrue(due("out_for_delivery", 3))
+        self.assertFalse(due("out_for_delivery", 1))
+        self.assertFalse(due("in_transit", 12))
+        self.assertTrue(due("in_transit", 15))
+        self.assertFalse(due("out_for_delivery", 3, dead=1))
+
+    def test_a_failed_check_waits_its_turn_too(self):
+        self.start(OSError("down"))  # a second call to the carrier would run out of answers
+        parcels._tried.clear()
+        self.assertEqual(parcels.poll(parcels._due) + parcels.poll(parcels._due), [])
+        self.assertEqual(parcels._postnl.call_count, 2)  # track + one check
+
     def test_window_news(self):
         hour = datetime.timedelta(hours=1)
         told = snap("in_transit", TOMORROW, TOMORROW + 2 * hour)

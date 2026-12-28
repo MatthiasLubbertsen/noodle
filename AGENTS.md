@@ -1551,6 +1551,8 @@ from `_run_code` if that should change). it needs no credential, so it is always
   neither knows it noodle asks which carrier, since saving a typo would mean waiting for nothing.
 - state in `data/parcels.json`: `last` (newest answer) and `told` (what he knows). a dm is due when `news(told, last)`, so one
   held by quiet hours or the daily cap (7c guardrails) goes out later with the newest state, once. `list` counts as telling.
+- checked every `PARCEL_POLL_SECONDS` (15 min), but every 3 minutes (`FAST_SECONDS`) while out for delivery. a refused
+  ampère link falls back to the slow pace, so 4 refusals can't be one short outage.
 - when only the delivery window is new, the dm is just the new time: no status, and no shop name unless he follows more than
   one parcel (`_only_time()`). real incident: "the iHobby parcel is out for delivery" was sent twice.
 - a parcel leaves the list once its delivery is told, or noodle gives up (and says so): unknown for 7 days, nothing new for 30,
@@ -1711,7 +1713,7 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `KUMA_URL` | his uptime kuma, a base url noodle can reach directly (internal address best); set = the uptime watcher is on, see 7o |
 | `KUMA_USERNAME` / `KUMA_PASSWORD` | only if kuma has authentication on (his has it off): a login without 2fa |
 | `UPTIME_POLL_SECONDS` / `UPTIME_DOWN_MINUTES` | how often to read kuma (60), minutes a monitor must stay down before the dm (5) |
-| `PARCEL_POSTCODE` / `PARCEL_POLL_SECONDS` | PRIVATE, optional: postcode used when he only sends a code; seconds between parcel checks (900, minimum 300), see 7r |
+| `PARCEL_POSTCODE` / `PARCEL_POLL_SECONDS` | PRIVATE, optional: postcode used when he only sends a code; seconds between parcel checks (900, minimum 300; every 3 minutes while out for delivery), see 7r |
 | `ADMIN_POLL_SECONDS` | seconds between checks of matthias's slack role (default 300), see 7m |
 | `LOG_LEVEL` | optional, default `INFO`; `DEBUG` also logs full python tracebacks (otherwise a failure is one line) |
 

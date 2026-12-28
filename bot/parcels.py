@@ -35,6 +35,7 @@ UNSEEN_DAYS = 7  # the carrier never heard of the code: probably a typo
 STALE_DAYS = 30  # no new status at all: lost, or finished without a final scan
 DEAD_CHECKS = 4  # an ampère link must be refused this often in a row before it counts as dead
 WINDOW_SHIFT = datetime.timedelta(minutes=30)  # smaller changes in the delivery window aren't news
+FAST_SECONDS = 180  # between checks while a parcel is out for delivery (else PARCEL_POLL_SECONDS)
 TIMEOUT = 15
 USER_AGENT = "noodle-slack-bot/1.0"  # not httpjson's: that one has his mail address in it
 MAX_PAGE = 3_000_000
@@ -56,6 +57,7 @@ FINAL = ("delivered", "gave_up")
 _HAS_WINDOW = ("registered", "in_transit", "delayed", "out_for_delivery", "problem", "unknown")
 
 _lock = threading.Lock()
+_tried: dict[int, float] = {}  # parcel id -> time.monotonic() of the last check, failed ones too
 
 
 class DeadLink(Exception):
@@ -417,10 +419,22 @@ def _refresh(p: dict, now: datetime.datetime) -> dict | None:
                    **{k: p.get(k) for k in ("carrier", "code", "postcode", "country")})
 
 
-def poll() -> list[dict]:
-    """check every parcel, return the ones he should hear about. one carrier being down only
+def _due(p: dict) -> bool:
+    """time for another check? every few minutes while the driver is on the way, but not when the
+    link is being refused: DEAD_CHECKS refusals have to be spread out to mean anything."""
+    fast = p["last"]["status"] == "out_for_delivery" and not p.get("dead")
+    wait = FAST_SECONDS if fast else config.PARCEL_POLL_SECONDS
+    last = _tried.get(p["id"])
+    return last is None or time.monotonic() - last >= wait - 30  # the loop's ticks aren't exact
+
+
+def poll(due=lambda p: True) -> list[dict]:
+    """check every parcel that's `due`, return the ones he should hear about. one carrier being down only
     skips its own parcels."""
     for p in _load():
+        if not due(p):
+            continue
+        _tried[p["id"]] = time.monotonic()
         try:
             _refresh(p, datetime.datetime.now(AMSTERDAM_TZ))
         except Exception:  # noqa: BLE001
@@ -658,7 +672,7 @@ def run_forever() -> None:
     while True:
         try:
             if proactive.can_send():
-                items = poll()
+                items = poll(_due)
                 if items:
                     _post_dm(compose_message(items))
                     mark_told(items)
@@ -666,4 +680,4 @@ def run_forever() -> None:
                     logger.info("sent parcel dm (%d parcel(s))", len(items))
         except Exception:  # noqa: BLE001
             logger.exception("parcel check failed")
-        time.sleep(config.PARCEL_POLL_SECONDS)
+        time.sleep(FAST_SECONDS)
