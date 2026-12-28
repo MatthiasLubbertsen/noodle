@@ -109,7 +109,6 @@ class Posting(Base):
             sent.append((channel, text))
 
         with mock.patch.object(hackatime_watch, "new_milestones", return_value=[("melon", before, hours)]), \
-                mock.patch.object(hackatime_watch, "compose_milestone", return_value="five"), \
                 mock.patch.object(sailors_log, "compose", return_value="hour") as compose, \
                 mock.patch.object(scheduler, "_deliver", side_effect=deliver), \
                 mock.patch.object(scheduler.watch, "_log", side_effect=lambda t: sent.append((LOGS, "log"))):
@@ -117,9 +116,9 @@ class Posting(Base):
         self.assertLessEqual(compose.call_count, 1)
         return sent
 
-    def test_no_subscriptions_is_the_old_behaviour(self):
+    def test_no_subscriptions_is_only_the_log_line(self):
         self.assertEqual(self.check(3, 4), [(LOGS, "log")])
-        self.assertEqual(self.check(4, 5), [(LOGS, "log"), (OWN, "five")])
+        self.assertEqual(self.check(4, 5), [(LOGS, "log")])  # nothing special every 5 hours
 
     def test_hourly_post_only_where_subscribed(self):
         self.sub(A, "melon")
@@ -130,7 +129,6 @@ class Posting(Base):
         self.sub(OWN)
         self.sub(LOGS)
         self.assertEqual(self.check(3, 4), [(OWN, "hour"), (LOGS, "hour")])
-        self.assertEqual(self.check(4, 5), [(OWN, "five"), (LOGS, "hour")])
 
     def test_one_failing_channel_does_not_stop_the_rest(self):
         self.sub(A)

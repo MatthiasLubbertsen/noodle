@@ -8,14 +8,6 @@ import config
 from bot import hackatime, hackatime_watch
 
 
-class FiveHourMark(unittest.TestCase):
-    def test_marks(self):
-        self.assertIsNone(hackatime_watch.five_hour_mark(0, 4))
-        self.assertEqual(hackatime_watch.five_hour_mark(4, 5), 5)
-        self.assertEqual(hackatime_watch.five_hour_mark(5, 9), None)
-        self.assertEqual(hackatime_watch.five_hour_mark(3, 12), 10)  # a jump: highest mark only
-
-
 class Milestones(unittest.TestCase):
     def run_with(self, totals_seq):
         with tempfile.TemporaryDirectory() as d:

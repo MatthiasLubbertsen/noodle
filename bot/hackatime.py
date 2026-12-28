@@ -58,13 +58,6 @@ def project_totals() -> dict[str, float]:
     return {p["name"]: p["total_seconds"] for p in data.get("projects") or []}
 
 
-def project_repo(name: str) -> str | None:
-    try:
-        return _get(f"/project/{urllib.parse.quote(name, safe='')}").get("repo_url")
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def _top(items: list[dict], n: int) -> str:
     return ", ".join(f"{i['name']} {_dur(i['total_seconds'])}" for i in (items or [])[:n]) or "none"
 

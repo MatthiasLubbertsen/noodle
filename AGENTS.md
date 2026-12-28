@@ -1385,8 +1385,8 @@ dm with `files_upload_v2` (needs the `files:write` scope on noodle's token).
 - `bot/hackatime_watch.py` + `scheduler._run_hackatime_watcher()` (every
   `HACKATIME_POLL_SECONDS`, default 600): diffs each project's all-time hours against
   `data/hackatime_seen.json`. every full hour crossed -> a plain line in `LOGS_CHANNEL_ID` (machine
-  log, no ping); every multiple of 5 crossed -> a persona post in `MATTHIAS_DAY_CHANNEL_ID` via
-  `_deliver()` (with the repo link if hackatime has one). first run ever only baselines; a jump
+  log, no ping); plus a persona post in every
+  channel subscribed to that project (7k-b). first run ever only baselines; a jump
   over several hours (downtime) posts once with the latest number; each project's post is in its
   own try/except (they're marked reported first, so one failure must not drop the rest); a project recounted lower never
   re-announces an hour. these are posts about his coding, not dms, so no proactive guardrails.
@@ -1403,8 +1403,8 @@ dm with `files_upload_v2` (needs the `files:write` scope on noodle's token).
 - posting is `scheduler._check_hackatime()`, on the existing watcher's milestones (7k), so a new subscription
   starts at the next full hour and a jump over several hours is one post. one model-written text per hour,
   shared by all subscribed channels; `compose()` uses a plain line if the model drops the hours or the name.
-- never two messages for one hour in a channel: the logs channel's plain line is skipped when that channel is
-  subscribed to the project, and #matthias keeps its 5 hour post instead of also getting the hourly one.
+- the logs channel's plain line is skipped when that channel is subscribed to the project, so it never gets two
+  messages for one hour. the old post in #matthias every 5 hours is removed: it never worked, a subscription replaces it.
 
 ### 7l. the `fetch_url` tool (`bot/webfetch.py`)
 reads one web page as text. matthias-only, checked in `tools._fetch_url()` against the real sender

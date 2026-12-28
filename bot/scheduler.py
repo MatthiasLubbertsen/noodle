@@ -194,34 +194,27 @@ def _run_uptime_watcher() -> None:
 
 def _check_hackatime() -> None:
     """every full hour on a project: a persona post in each channel subscribed to it
-    (bot/sailors_log.py) and a plain line in the logs channel; every 5 hours: a persona post in
-    his own channel. no channel gets two messages for the same hour. these are about his public
-    coding, not dms to him, so they don't go through the proactive guardrails. new_milestones()
-    has already marked them reported, so one failing post must not stop the others."""
+    (bot/sailors_log.py) and a plain line in the logs channel, unless that one is subscribed
+    itself. these are about his public coding, not dms to him, so they don't go through the
+    proactive guardrails. new_milestones() has already marked them reported, so one failing
+    post must not stop the others."""
     for name, before, hours in hackatime_watch.new_milestones():
+        logger.info("hackatime milestone: %s %dh -> %dh", name, before, hours)
         try:
             subscribed = sailors_log.channels_for(name)
         except Exception:  # noqa: BLE001
             logger.exception("couldn't read the sailors log subscriptions")
             subscribed = []
-        mark = hackatime_watch.five_hour_mark(before, hours)
-        own_channel = config.MATTHIAS_DAY_CHANNEL_ID if mark else ""
         if config.LOGS_CHANNEL_ID not in subscribed:
             watch._log(hackatime_watch.log_line(name, before, hours))
-        try:
-            if own_channel:
-                _deliver(own_channel, None, hackatime_watch.compose_milestone(name, mark))
-            logger.info("hackatime milestone: %s %dh -> %dh", name, before, hours)
-        except Exception:  # noqa: BLE001
-            logger.exception("hackatime milestone post failed for %s (%dh)", name, hours)
-        targets = [c for c in subscribed if c != own_channel]
-        if targets:
-            text = sailors_log.compose(name, hours)
-            for channel in targets:
-                try:
-                    _deliver(channel, None, text)
-                except Exception:  # noqa: BLE001
-                    logger.exception("sailors log post failed for %s in %s", name, channel)
+        if not subscribed:
+            continue
+        text = sailors_log.compose(name, hours)
+        for channel in subscribed:
+            try:
+                _deliver(channel, None, text)
+            except Exception:  # noqa: BLE001
+                logger.exception("sailors log post failed for %s in %s", name, channel)
 
 
 def _run_hackatime_watcher() -> None:
