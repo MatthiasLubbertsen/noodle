@@ -76,6 +76,7 @@ noodle/
     uptime_watch.py       # reads his uptime kuma, dms when a monitor goes down / comes back, see 7o
     hackatime.py          # hackatime api calls (hackatime tool, project totals)
     hackatime_watch.py    # hour milestones per project + persisted "seen" state
+    sailors_log.py        # channels subscribed to his coding hours + the hourly persona post, see 7k-b
     admin_watch.py        # dm when matthias's slack role goes up (member -> admin), see 7m
     release_watch.py      # release notes dm after a new image is deployed, see 7n
     proactive.py          # quiet hours + daily cap for unprompted pings
@@ -278,6 +279,7 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `play_game` | tictactoe, connect4, hangman, wordle, mastermind in a dm, only when he asks; the engine plays and keeps state, the board is attached automatically | matthias only, dms only |
 | `github` | read-only: his repos, a repo + branches/releases/ci runs, readme, file tree, read any file, commits + one commit, issues/prs + one with comments and changed files, stars + starred, issue/repo/code search, profiles, notifications, commits today | matthias only |
 | `hackatime` | his coding time, whole history: summary/today/projects/project (anyone), days/sessions (matthias only: they show when he codes) | anyone / matthias only |
+| `sailors_log` | subscribe a channel to his coding hours (all projects or only the ones he names), unsubscribe, list; noodle then posts there at every full hour | matthias only, dms only, must be asked for |
 | `links` | create/list/get/update/delete his short links + click stats (link shortener api) | matthias only |
 | `get_journal` | his `@matthias-day` recaps for a date range (plain date filter, not vector search) | matthias only |
 | `summarize_thread` | reads a whole thread (link or current thread) so the model can tl;dr it; same auto-join rule as `fetch_slack_message` | anyone |
@@ -289,7 +291,7 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `list_scheduled` | list scheduled reminders and freedom sessions | matthias only |
 | `cancel_scheduled` | cancel one reminder or freedom session by id | matthias only |
 
-**no credential, no tool.** nine of these need a credential, and without it they are
+**no credential, no tool.** ten of these need a credential, and without it they are
 not just broken but absent: `bot/features.py` decides from the env alone, `tools.available_tools()`
 drops them from the list the model is sent, `prompt.load_prompt()` removes their sections of the
 system prompt (wrapped in `<!-- if:NAME -->...<!-- endif:NAME -->` in `prompts/system_prompt.md`)
@@ -299,7 +301,7 @@ jobs that need them don't start. so the model never offers or promises something
 - `LASTFM_API_KEY` + `LASTFM_USER` -> `now_playing`, `music_stats`
 - `FREEDOM_API_KEY` -> `freedom`, `start_freedom_session`, `schedule_freedom_session`
 - `LINKS_API_BASE` + `LINKS_API_KEY` (both) -> `links`
-- `HACKATIME_USERNAME` -> `hackatime` (and the milestone watcher); `HACKATIME_API_KEY` only if his stats aren't public
+- `HACKATIME_USERNAME` -> `hackatime`, `sailors_log` (and the milestone watcher); `HACKATIME_API_KEY` only if his stats aren't public
 - `SANDBOX_TOKEN` (16+ chars) -> `run_code`
 everything else (search, flaron, memory, weather, journal, threads, reminders, games, web search)
 needs nothing extra. **adding a tool that needs a credential?** add it to `features.py`
@@ -1388,6 +1390,21 @@ dm with `files_upload_v2` (needs the `files:write` scope on noodle's token).
   over several hours (downtime) posts once with the latest number; each project's post is in its
   own try/except (they're marked reported first, so one failure must not drop the rest); a project recounted lower never
   re-announces an hour. these are posts about his coding, not dms, so no proactive guardrails.
+
+### 7k-b. noodle's own sailor's log (`bot/sailors_log.py`, `sailors_log` tool)
+- the real sailor's log is a Hack Club slack bot: `/sailorslog on` in a channel, then a templated line for
+  every hour someone codes on a hackatime project. this is the same idea for matthias ONLY: his hours, and
+  only he can subscribe a channel, by asking noodle in its dm. no leaderboard, no other people.
+- a subscription is a channel + either every project or a list of names, in `data/sailors_log.json`
+  (`{channel: null | [names]}`). names are checked against hackatime when subscribing (case-insensitive), so a
+  typo is refused instead of never posting. noodle joins a public channel itself; a private one needs an invite first.
+- guards in `tools._sailors_log()`: matthias-only, dm-only, and his own message must be about it
+  (`_SAILORS_LOG_ASK`, same idea as 7h), since it makes noodle post where others read.
+- posting is `scheduler._check_hackatime()`, on the existing watcher's milestones (7k), so a new subscription
+  starts at the next full hour and a jump over several hours is one post. one model-written text per hour,
+  shared by all subscribed channels; `compose()` uses a plain line if the model drops the hours or the name.
+- never two messages for one hour in a channel: the logs channel's plain line is skipped when that channel is
+  subscribed to the project, and #matthias keeps its 5 hour post instead of also getting the hourly one.
 
 ### 7l. the `fetch_url` tool (`bot/webfetch.py`)
 reads one web page as text. matthias-only, checked in `tools._fetch_url()` against the real sender

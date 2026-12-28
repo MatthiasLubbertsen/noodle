@@ -255,6 +255,8 @@ MEMORY_DB_PATH = DATA_DIR / "noodle_memory.db"
 GITHUB_SEEN_PATH = DATA_DIR / "github_seen.json"
 UPTIME_STATE_PATH = DATA_DIR / "uptime_state.json"
 HACKATIME_SEEN_PATH = DATA_DIR / "hackatime_seen.json"
+# channels that get a post for every hour he codes, see bot/sailors_log.py
+SAILORS_LOG_PATH = DATA_DIR / "sailors_log.json"
 ADMIN_SEEN_PATH = DATA_DIR / "admin_seen.json"
 # mass invites already sent (bot/invite.py), so a restart never invites twice
 INVITE_DONE_PATH = DATA_DIR / "invite_done.json"
