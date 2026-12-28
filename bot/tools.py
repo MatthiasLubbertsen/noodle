@@ -1483,6 +1483,8 @@ def _parcels(args: dict, user_id: str | None, origin: dict | None, user_prompt: 
         result = parcels.untrack(args.get("id") or args.get("code") or args.get("name"))
     else:
         return "action must be track, list or untrack."
+    if re.search(r"\d\d:\d\d", result):  # real incident: "17:50-20:10" was told as "5:50 and 8:10 tonight"
+        result += "\n(times are 24-hour, write them exactly like that)"
     log_tool("parcels", action, "done")  # no code or postcode in the logs
     return result
 
