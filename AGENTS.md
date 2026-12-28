@@ -211,6 +211,9 @@ no nested `noodle/noodle` folder.
   god" -> "wow") and deletes the rest, tidying punctuation only around what it removed. whole
   words only (hello, shell, he'll, christmas, amsterdam pass); slack markup and urls are never
   touched, link labels are. the word list is `_WORDS` in `bot/clean_words.py`.
+- **24-hour times only** (17:50, never "5:50 tonight" or "5pm"), a rule in `prompts/system_prompt.md`, so it covers replies
+  and scheduled dms. real incident, dec 28: a parcel window of 17:50-20:10 was told as "between 5:50 and 8:10 tonight".
+  the parcels tool repeats the rule next to its times. prompt-level only: a bare "5:50" can't be told apart in code.
 - the prompt tells the model to write its reply as one short chat message
   instead of splitting every thought onto its own line. a hard cap (`[:8]` fragments)
   still prevents the bot from spamming a channel if it ever writes an

@@ -321,6 +321,12 @@ class Guards(State):
             out = tools.run_tool("parcels", args, user_prompt=prompt, user_id=user or config.USER_ID, origin=origin)
         return out, track.called
 
+    def test_times_come_with_the_24_hour_rule(self):
+        for result, noted in (("expected today 17:50-20:10", True), ("not following any parcels.", False)):
+            with mock.patch.object(parcels, "overview", return_value=result):
+                out = tools.run_tool("parcels", {"action": "list"}, user_id=config.USER_ID, origin=DM)
+            self.assertEqual("24-hour" in out, noted)
+
     def test_only_matthias_only_dm(self):
         self.assertIn("only matthias", self.call({"action": "list"}, user="UOTHER")[0])
         self.assertIn("private", self.call({"action": "list"}, origin={"is_dm": False, "channel": "C1"})[0])
