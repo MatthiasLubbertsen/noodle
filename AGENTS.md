@@ -1551,6 +1551,8 @@ from `_run_code` if that should change). it needs no credential, so it is always
   neither knows it noodle asks which carrier, since saving a typo would mean waiting for nothing.
 - state in `data/parcels.json`: `last` (newest answer) and `told` (what he knows). a dm is due when `news(told, last)`, so one
   held by quiet hours or the daily cap (7c guardrails) goes out later with the newest state, once. `list` counts as telling.
+- when only the delivery window is new, the dm is just the new time: no status, and no shop name unless he follows more than
+  one parcel (`_only_time()`). real incident: "the iHobby parcel is out for delivery" was sent twice.
 - a parcel leaves the list once its delivery is told, or noodle gives up (and says so): unknown for 7 days, nothing new for 30,
   or an ampère link refused 4 checks in a row. an unreachable carrier changes nothing.
 - private: postcodes and links stay in `data/parcels.json`, never in facts, tool results or logs. links are read from his

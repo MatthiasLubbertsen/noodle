@@ -308,6 +308,17 @@ class Words(State):
         self.assertNotIn("1234AB", sent)
         self.assertNotIn(CODE, sent)
 
+    def test_a_new_time_does_not_repeat_the_rest(self):
+        hour = datetime.timedelta(hours=1)
+        p = {**self.item(), "name": "", "told": snap("out_for_delivery", TOMORROW, TOMORROW + 2 * hour, sender="Shop"),
+             "last": snap("out_for_delivery", TOMORROW + hour, TOMORROW + 2 * hour, sender="Shop")}
+        for followed, name in (([p], "the parcel"), ([p, p], "the Shop parcel")):  # two: say which one
+            parcels._save(followed)
+            with mock.patch("bot.oneshot.complete", return_value=None) as comp, mock.patch("bot.oneshot.remember_facts"):
+                self.assertEqual(parcels.compose_message([p]), f"{name}: new delivery time tomorrow 14:00-15:00")
+            facts = comp.call_args[0][0].split("facts:\n")[1]
+            self.assertEqual(facts, f"- {name}: new delivery time tomorrow 14:00-15:00 (it was tomorrow 13:00-15:00)")
+
     def test_plain_when_the_model_fails_or_drops_the_time(self):
         for reply in (None, "your lamp is coming"):
             self.assertEqual(self.compose(reply)[0],
