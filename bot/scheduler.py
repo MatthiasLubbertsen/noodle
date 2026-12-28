@@ -4,7 +4,7 @@ import threading
 import time
 
 import config
-from bot import admin_watch, features, github, github_watch, hackatime, hackatime_watch, invite, proactive, release_watch, reminders, sailors_log, sky, state, uptime_watch, watch
+from bot import admin_watch, features, github, github_watch, hackatime, hackatime_watch, invite, parcels, proactive, release_watch, reminders, sailors_log, sky, state, uptime_watch, watch
 from bot.chunk import chunk_response
 from bot.history_store import append_message_async
 from bot.llm import _kind_for
@@ -425,6 +425,7 @@ def start_daily_scheduler() -> None:
     if hackatime.configured():
         threading.Thread(target=_run_hackatime_watcher, daemon=True).start()
     threading.Thread(target=_run_admin_watcher, daemon=True).start()
+    threading.Thread(target=parcels.run_forever, daemon=True).start()
     # one-off timed mass invite (INVITE_AT + INVITE_USERS), a no-op when unset
     threading.Thread(target=invite.run, daemon=True).start()
     threading.Thread(target=_send_release_notes, daemon=True).start()

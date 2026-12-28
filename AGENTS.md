@@ -74,6 +74,7 @@ noodle/
     links.py              # link shortener api calls (links tool)
     github_watch.py       # new-notification diffing + persisted "seen" state
     uptime_watch.py       # reads his uptime kuma, dms when a monitor goes down / comes back, see 7o
+    parcels.py            # follows parcels at postnl, dhl and ampère (parcels tool + watcher), see 7r
     hackatime.py          # hackatime api calls (hackatime tool, project totals)
     hackatime_watch.py    # hour milestones per project + persisted "seen" state
     sailors_log.py        # channels subscribed to his coding hours + the hourly persona post, see 7k-b
@@ -284,6 +285,7 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `get_journal` | his `@matthias-day` recaps for a date range (plain date filter, not vector search) | matthias only |
 | `summarize_thread` | reads a whole thread (link or current thread) so the model can tl;dr it; same auto-join rule as `fetch_slack_message` | anyone |
 | `maintenance` | runs the backfill/fix jobs itself (journal, embeddings, 50 days, late recaps), one at a time in the background, dms the result, see 7p | matthias only, dms only, must be asked for |
+| `parcels` | follow a parcel from a track & trace code or link (postnl, dhl, ampère via the link in bol's mail) and dm him when its status or delivery window changes; list, stop following | matthias only, dms only |
 | `freedom` | the full freedom.to toolbox: devices, blocklists, sessions, schedules, history (13 actions); only ever touches matthias's own devices | matthias only |
 | `start_freedom_session` | simple "block everything on my devices for N minutes" | matthias only |
 | `schedule_freedom_session` | hand a later or recurring session to freedom's own scheduler | matthias only |
@@ -1545,6 +1547,29 @@ from `_run_code` if that should change). it needs no credential, so it is always
   is model-written too (`maintenance._report()`, `REPORT_PROMPT`: "done, 2.4k messages embedded", round numbers,
   failures said plainly); the raw summary is the fallback and is also saved with `remember_facts()`.
 
+### 7r. parcel tracking (`bot/parcels.py`, `parcels` tool)
+- matthias dms a track & trace code or link, noodle follows it and dms him (persona-written, `compose_message()`) when
+  the status changes or the delivery window appears or moves by 30+ minutes. actions: track, list (checks live), untrack.
+  matthias-only, dm-only, and `track` needs something parcel-like in his own message (`_PARCEL_ASK`), all in code.
+- **no keys.** these are the endpoints behind the carriers' own tracking pages, so they can change without notice:
+  - postnl: `jouw.postnl.nl/track-and-trace/api/trackAndTrace/<code>-<country>-<postcode>`. an unknown code is a 200 with
+    `colli: {}`. status comes from the scan codes (`observationCode`), the dutch sentence is only a fallback.
+  - dhl (ecommerce nl): `api-gw.dhlparcel.nl/track-trace?key=<code>+<postcode>`, documented by dhl. unknown = 404. a
+    refused code + postcode is tried again without the postcode. dhl express (10 digits) is not covered.
+  - ampère: **no lookup by code exists.** only the link from bol's shipping mail works: it redirects to
+    `bol.prd.amperebezorgt.nl/nl/parcel/<token>` and sets a guest cookie. the page is read by its `data-test-id`s, the window
+    comes from `/api/progress`. the link is opened again at every check. a bol link that ends at postnl or dhl becomes a
+    normal parcel there. redirects are followed by hand and only to bol.com / amperebezorgt.nl over https.
+  the scan codes and page details were worked out by the ha-parcel-integrations project (ha-postnl, ha-dhl, ha-ampere).
+- a code without a carrier: `JVGL`/`JJD` is dhl, anything else (3S... is used by both) is asked at postnl, then dhl. if
+  neither knows it noodle asks which carrier, since saving a typo would mean waiting for nothing.
+- state in `data/parcels.json`: `last` (newest answer) and `told` (what he knows). a dm is due when `news(told, last)`, so one
+  held by quiet hours or the daily cap (7c guardrails) goes out later with the newest state, once. `list` counts as telling.
+- a parcel leaves the list once its delivery is told, or noodle gives up (and says so): unknown for 7 days, nothing new for 30,
+  or an ampère link refused 4 checks in a row. an unreachable carrier changes nothing.
+- private: postcodes and links stay in `data/parcels.json`, never in facts, tool results or logs. links are read from his
+  message itself, not from the model's copy of it (`find_link()`).
+
 ### 8. channel join/leave analytics
 - `application.event("member_joined_channel")` / `"member_left_channel")`
   (wired in `build_app()`) call into `bot/watch.py`. both handlers ignore
@@ -1698,6 +1723,7 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `KUMA_URL` | his uptime kuma, a base url noodle can reach directly (internal address best); set = the uptime watcher is on, see 7o |
 | `KUMA_USERNAME` / `KUMA_PASSWORD` | only if kuma has authentication on (his has it off): a login without 2fa |
 | `UPTIME_POLL_SECONDS` / `UPTIME_DOWN_MINUTES` | how often to read kuma (60), minutes a monitor must stay down before the dm (5) |
+| `PARCEL_POSTCODE` / `PARCEL_POLL_SECONDS` | PRIVATE, optional: postcode used when he only sends a code; seconds between parcel checks (900, minimum 300), see 7r |
 | `ADMIN_POLL_SECONDS` | seconds between checks of matthias's slack role (default 300), see 7m |
 | `LOG_LEVEL` | optional, default `INFO`; `DEBUG` also logs full python tracebacks (otherwise a failure is one line) |
 

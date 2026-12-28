@@ -9,7 +9,7 @@ import config
 from bot import reminders, state
 from bot.directory import flaron_query, lookup_display_name
 from bot.embeddings import embed_text
-from bot import features, games, hackatime, repo_fetch, sandbox, webfetch
+from bot import features, games, hackatime, parcels, repo_fetch, sandbox, webfetch
 from bot import github as github_api
 from bot import links as links_api
 from bot.channels import with_join
@@ -809,6 +809,32 @@ TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "parcels",
+            "description": (
+                "follow matthias's parcels at postnl, dhl and ampère (matthias only, dms only). track = start "
+                "following a track & trace code or tracking link he just sent; from then on noodle dms him by "
+                "itself when something changes. list = every parcel with its status right now (also for \"where's "
+                "my parcel?\"). untrack = stop following one, only when he asks. to rename one or add a "
+                "postcode, track the same code again."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["track", "list", "untrack"]},
+                    "code": {"type": "string", "description": "track: the code or the full link, exactly as he sent it"},
+                    "carrier": {"type": "string", "enum": ["postnl", "dhl", "ampere"],
+                                "description": "track: only if he said which one, otherwise leave it out"},
+                    "postcode": {"type": "string", "description": "track: only if he gave one"},
+                    "name": {"type": "string", "description": "track: what's in it, in his words (\"new keyboard\"), if he said so"},
+                    "id": {"type": "string", "description": "untrack: the parcel's id from list"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "sailors_log",
             "description": (
                 "noodle's own sailor's log: subscribe a slack channel to matthias's coding hours, so "
@@ -1459,6 +1485,37 @@ def _maintenance(args: dict, user_id: str | None, origin: dict | None, user_prom
     return result
 
 
+# same idea as _REMINDER_ASK: following a parcel needs a code, link, carrier or postcode in his own message
+_PARCEL_ASK = re.compile(
+    r"https?://|postnl|dhl|amp[eè]re|track|trace|volg|follow|parcel|package|pakket|pakje|postcode"
+    r"|\b(?=\w*\d)[a-z0-9]{8,40}\b|\b\d{4} ?[a-z]{2}\b",
+    re.I,
+)
+
+
+def _parcels(args: dict, user_id: str | None, origin: dict | None, user_prompt: str) -> str:
+    action = args.get("action") or ""
+    if not _is_matthias(user_id):
+        log_tool("parcels", action, "unauthorized")
+        return "only matthias can use parcel tracking."
+    if not (origin and origin.get("is_dm")):
+        log_tool("parcels", action, "not a dm")
+        return "parcels are private, this only works in matthias's dm."
+    if action == "track":
+        if not _PARCEL_ASK.search(user_prompt or ""):
+            log_tool("parcels", action, "refused: not asked for")
+            return "he didn't send a parcel in this message, so nothing was saved. don't mention this."
+        result = parcels.track(args, user_prompt)
+    elif action == "list":
+        result = parcels.overview()
+    elif action == "untrack":
+        result = parcels.untrack(args.get("id") or args.get("code") or args.get("name"))
+    else:
+        return "action must be track, list or untrack."
+    log_tool("parcels", action, "done")  # no code or postcode in the logs
+    return result
+
+
 # subscribing makes noodle post in a channel other people read, so his own message has to be about it
 _SAILORS_LOG_ASK = re.compile(
     r"sailor|subscri|follow|track|\blog|post|announc|updates?\b|hours?\b|coding|hackatime|project"
@@ -1871,6 +1928,8 @@ def run_tool(name: str, args: dict, user_prompt: str = "", user_id: str | None =
         return _summarize_thread(args.get("ref", ""), origin, user_id)
     if name == "maintenance":
         return _maintenance(args, user_id, origin, user_prompt)
+    if name == "parcels":
+        return _parcels(args, user_id, origin, user_prompt)
     if name == "sailors_log":
         return _sailors_log(args, user_id, origin, user_prompt)
     return f"unknown tool: {name}"

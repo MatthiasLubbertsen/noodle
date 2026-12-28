@@ -41,6 +41,7 @@ _DOING = {
     "search_memory": "digging through your memory",
     "get_journal": "reading the journal",
     "github": "looking at github",
+    "parcels": "checking where a parcel is",
     "maintenance": "starting a maintenance job",
     "hackatime": "checking coding time",
     "sailors_log": "setting up coding updates for a channel",
