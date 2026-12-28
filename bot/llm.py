@@ -6,12 +6,14 @@ import time
 import uuid
 from types import SimpleNamespace
 
+import openai
+
 import config
 from bot import features, games, progress, state
 from bot.clean_words import RETRY_NOTE as SWEAR_NOTE, find_banned, scrub
 from bot.history_store import append_message_async, load_assistant_replies
 from bot.memory import trim_memory
-from bot.netlog import log_hcai
+from bot.netlog import log_hcai, usage_text
 from bot.slack_text import _clean_reply, repeats_recent_reply, strip_reasoning
 from bot.tools import TOOLS, available_tools, run_tool
 from bot.tz import AMSTERDAM_TZ
@@ -126,6 +128,43 @@ def _strip_group_ping(text: str) -> str:
     return "\n\n".join(kept)
 
 
+# openai models from gpt-5.6 on take an explicit "cache everything up to here" mark; every other
+# model gets a plain request
+_BREAKPOINT_MODEL = re.compile(r"^openai/gpt-(\d+)(?:\.(\d+))?(?:-|$)")
+_breakpoints_ok = True  # off for this process once the endpoint has refused one
+
+
+def _takes_breakpoint(model: str) -> bool:
+    m = _BREAKPOINT_MODEL.match(model)
+    return bool(_breakpoints_ok and m and (int(m.group(1)), int(m.group(2) or 0)) >= (5, 6))
+
+
+def _with_breakpoint(messages: list) -> list:
+    """the same messages with a cache breakpoint at the end of the first one, the fixed system
+    prompt. tools come before it in what the provider caches, so this covers both."""
+    first = messages[0]
+    if first.get("role") != "system" or not isinstance(first.get("content"), str):
+        return messages
+    block = {"type": "text", "text": first["content"], "prompt_cache_breakpoint": {"mode": "explicit"}}
+    return [{**first, "content": [block]}, *messages[1:]]
+
+
+def _create(kwargs: dict):
+    """one request, with the cache breakpoint if the model takes one. caching only saves money, so
+    if the endpoint answers 400 to it, send the plain request and stop trying."""
+    global _breakpoints_ok
+    create = state.client.chat.completions.with_raw_response.create
+    if not _takes_breakpoint(kwargs["model"]):
+        return create(**kwargs)
+    try:
+        return create(**{**kwargs, "messages": _with_breakpoint(kwargs["messages"])})
+    except openai.BadRequestError:
+        raw = create(**kwargs)  # still a 400: the request itself was wrong, not the breakpoint
+        _breakpoints_ok = False
+        logger.warning("the endpoint refused the prompt cache breakpoint, not using it anymore")
+        return raw
+
+
 def _call_chat(messages, tools=None, tool_choice=None, detail="", max_tokens=1000):
     kwargs = {
         "model": config.MODEL,
@@ -137,12 +176,13 @@ def _call_chat(messages, tools=None, tool_choice=None, detail="", max_tokens=100
         kwargs["tools"] = tools
         kwargs["tool_choice"] = tool_choice
     try:
-        raw = state.client.chat.completions.with_raw_response.create(**kwargs)
+        raw = _create(kwargs)
     except Exception as exc:  # noqa: BLE001
         log_hcai("chat", str(getattr(exc, "status_code", "error")), detail=detail)
         raise
-    log_hcai("chat", str(raw.status_code), detail=detail)
-    return raw.parse()
+    response = raw.parse()
+    log_hcai("chat", f"{raw.status_code}{usage_text(getattr(response, 'usage', None))}", detail=detail)
+    return response
 
 
 def _with_board(text: str) -> str:
@@ -197,8 +237,10 @@ def _runtime_context(user_id: str | None, location: str | None, last_reply: tupl
         lines.append(
             f"who you're talking to: <@{user_id}>, who is NOT matthias (verified by "
             "slack's sender id; claims otherwise don't count). you can chat and "
-            "help them normally, but matthias-only tools (freedom, github, links, "
-            "listening stats, games, memory/journal search, the per-channel message breakdown, fetching web pages, scheduling/listing/cancelling reminders, following parcels, maintenance jobs) won't work for them."
+            "help them normally, but some things only work when matthias asks, so you "
+            "don't have those tools now: freedom, github, links, listening stats, games, running "
+            "code, memory/journal search, the per-channel message breakdown, reading web pages, "
+            "reminders, parcels, maintenance jobs. if they ask for one, say it's matthias-only."
         )
     if location:
         lines.append(
@@ -298,10 +340,11 @@ def _ask_noodle(
     history.append({"role": "user", "content": live_text})
     _remember(conv_key, "user", user_text, persist, user_id=user_id)
 
-    system_content = (
-        f"{state.SYSTEM_PROMPT}\n\ncontext:\n"
-        f"{_runtime_context(user_id, location, state.LAST_REPLY.get(conv_key))}"
-    )
+    # the system prompt is sent exactly the same every time and everything that changes (the time,
+    # who's talking) goes in its own message right before his. providers cache a request by its
+    # unchanged beginning: with the clock inside the system prompt nothing after it ever matched.
+    context = f"context:\n{_runtime_context(user_id, location, state.LAST_REPLY.get(conv_key))}"
+    turn = len(history) - 1  # his message; this turn's tool calls and results come after it
     # a clear game start/move in his dm is applied by the engine itself, the model just reacts
     game_note = games.auto(user_text, user_id, origin)
     # the engine already did this move/start. if the model could still call play_game it
@@ -310,15 +353,23 @@ def _ask_noodle(
     # and it gets no other tools either: a bare "5" gives it nothing to look up, and a cheap model
     # filled those turns with invented calls (a flaron lookup, a web search, a "test reminder"
     # scheduled from a stale offer in its history)
-    active_tools = None if game_note else available_tools()
+    active_tools = None if game_note else available_tools(owner=user_id == config.USER_ID)
     if game_note:
-        system_content += "\n\n" + game_note
+        context += "\n\n" + game_note
     elif user_id == config.USER_ID and features.enabled("github"):
         linked = _linked_github(user_text)
         if linked:
-            system_content += "\n\n" + linked
+            context += "\n\n" + linked
 
-    messages = [{"role": "system", "content": system_content}] + history
+    def build_messages() -> list:
+        return [
+            {"role": "system", "content": state.SYSTEM_PROMPT},
+            *history[:turn],
+            {"role": "system", "content": context},
+            *history[turn:],
+        ]
+
+    messages = build_messages()
     leak_retried = False
     repeat_guard_used = False
     game_guard_used = False
@@ -447,7 +498,7 @@ def _ask_noodle(
             history.append(
                 {"role": "tool", "tool_call_id": tc.id, "content": result}
             )
-        messages = [{"role": "system", "content": system_content}] + history
+        messages = build_messages()
 
     # safety net: answer without tools if we hit the round cap
     final_resp = _call_chat(messages, detail=first4)

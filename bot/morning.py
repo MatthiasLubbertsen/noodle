@@ -8,6 +8,7 @@ from bot import state
 from bot.almanac import fun_holidays_today
 from bot.holidays import today_nl
 from bot.interests import is_avoided
+from bot.llm import _call_chat
 from bot.news import unread_articles
 from bot.oneshot import complete, remember_facts
 from bot.slack_text import _clean_reply
@@ -98,13 +99,12 @@ def _plain_greeting(text: str | None) -> str:
 
 def _ask_greeting(prompt: str) -> str | None:
     try:
-        resp = state.client.chat.completions.create(
-            model=config.MODEL,
-            messages=[
-                {"role": "system", "content": state.SYSTEM_PROMPT},
+        resp = _call_chat(
+            [
+                {"role": "system", "content": state.VOICE_PROMPT},
                 {"role": "user", "content": prompt},
             ],
-            temperature=0.9,
+            detail="morning greeting",
             max_tokens=120,
         )
         return _clean_reply(resp.choices[0].message.content or "") or None

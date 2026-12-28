@@ -192,7 +192,9 @@ no nested `noodle/noodle` folder.
   filtered) to prevent reply loops.
 
 ### 4. persona & system prompt
-- the persona lives in `prompts/system_prompt.md` and is loaded at startup.
+- the persona lives in `prompts/system_prompt.md` and is loaded at startup, in two versions: replies get all of it
+  (`state.SYSTEM_PROMPT`), scheduled one-off messages get it without the `<!-- if:chat -->` parts (tools, memory:
+  `state.VOICE_PROMPT`). what a request costs, and how to keep it cheap: 4g.
 - style rules: lowercase ONLY (no capitals); warm, casual, friendly, like a
   real friend texting, with a light dry/sarcastic streak (never mean, never
   every sentence, dropped entirely when someone is upset or needs real help);
@@ -296,10 +298,8 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 
 **no credential, no tool.** nine of these need a credential, and without it they are
 not just broken but absent: `bot/features.py` decides from the env alone, `tools.available_tools()`
-drops them from the list the model is sent, `prompt.load_prompt()` removes their sections of the
-system prompt (wrapped in `<!-- if:NAME -->...<!-- endif:NAME -->` in `prompts/system_prompt.md`)
-and fills the "never write a tool's name" list with only the tools that exist, and the background
-jobs that need them don't start. so the model never offers or promises something that isn't there.
+drops them from the list the model is sent (with their descriptions, which hold everything the model is
+told about a tool), and the background jobs that need them don't start. so the model never offers or promises something that isn't there.
 - `GITHUB_TOKEN` -> `github` (and the notification watcher)
 - `LASTFM_API_KEY` + `LASTFM_USER` -> `now_playing`, `music_stats`
 - `FREEDOM_API_KEY` -> `freedom`, `start_freedom_session`, `schedule_freedom_session`
@@ -308,13 +308,13 @@ jobs that need them don't start. so the model never offers or promises something
 - `SANDBOX_TOKEN` (16+ chars) -> `run_code`
 everything else (search, flaron, memory, weather, journal, threads, reminders, games, web search)
 needs nothing extra. **adding a tool that needs a credential?** add it to `features.py`
-(`TOOL_FEATURE` + `enabled()`) and wrap its prompt section in an `if:` marker.
+(`TOOL_FEATURE` + `enabled()`). prompt text that only makes sense with a feature can still be wrapped in
+`<!-- if:NAME -->...<!-- endif:NAME -->` in `prompts/system_prompt.md`.
 
 **adding or changing a tool?** update all of these together: the `TOOLS` entry
-and `run_tool()` dispatch in `bot/tools.py`, the "using tools" section and the
-leaked-name list in `prompts/system_prompt.md` (`_TOOL_NAMES` in `bot/llm.py`
-is derived from `TOOLS`, so that one is automatic), the matthias-only line in
-`llm._runtime_context()` if it's restricted, this table, and the README table.
+and `run_tool()` dispatch in `bot/tools.py`, `OWNER_TOOLS` there plus the matthias-only
+line in `llm._runtime_context()` if it's restricted, this table, and the README table.
+**how to use a tool goes in its own description, once, not in the system prompt too** (4g).
 
 ### 4b. tools (slack search)
 - noodle can search slack using its own user token via the `search_messages`
@@ -690,7 +690,9 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   - `log_hcai(endpoint, result, detail="")` -> one line per outbound call to
     a hack club ai proxy endpoint, e.g. `called hcai chat: who is that: 200`,
     `called hcai jev: lol true: 200`, `called hcai embeddings: error`.
-    `detail` is the first 4 words of whatever prompt/query triggered the
+    a chat line also ends with what the call used (`netlog.usage_text()`): `called hcai chat: who is that:
+    200, 9120 in (8704 cached, 210 written), 38 out, $0.00021`. cached = read from the provider's prompt cache,
+    written = stored in it. `detail` is the first 4 words of whatever prompt/query triggered the
     call, so the log line says what the call was actually for. used by
     `bot/llm.py` (chat completions, via a `_call_chat()` helper built on
     `.with_raw_response.create()` so the real http status code is
@@ -703,6 +705,25 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
     local `_run()` closure wrapping each `_get_json()` call, so every
     flaron action logs the same way without repeating the log call at
     every branch).
+
+### 4g. token use: what every request carries
+every model call resends everything: tool definitions, system prompt, history. it used to be ~14k tokens before his
+message was even in it; now ~9.2k for matthias, ~4.2k for anyone else, ~1.9k for a scheduled message.
+- **the start of a request must not change.** providers cache a request by its unchanged beginning (tools, then
+  the system prompt, then the messages; no chat id is involved) and charge a fraction for the part that matches. the
+  current time used to be inside the system prompt, so no two messages ever matched. now `llm._ask_noodle()` sends the system
+  prompt word for word the same, and `_runtime_context()` (time, who's talking, last message, a game or github note) as its
+  own system message right before his newest message. **never put anything that changes into the system prompt or a
+  tool description.** the context isn't stored in history.
+- `llm._with_breakpoint()` marks the end of the system prompt as a cache breakpoint for openai models from gpt-5.6 on
+  (`openai/...` ids only); other models get a plain request. if the endpoint answers 400 to it, the plain request is sent and the
+  mark stays off until a restart. hack club ai passes the request body on to openrouter as is.
+- **a tool is explained in one place**, its description in `TOOLS`. the prompt's "using tools" section only has the
+  rules that hold for every tool.
+- `available_tools(owner=False)` leaves out `OWNER_TOOLS` when someone else is talking. that only decides what the
+  model sees: every tool still checks the sender itself.
+- history still drops its oldest turn on every message past 12 turns (`trim_memory()`), so in a long dm the history itself
+  isn't cached, only the tools and the prompt.
 
 ### 5. message chunking
 - after the ai replies, `chunk_response()` splits it into one slack message
@@ -1303,9 +1324,8 @@ dm with `files_upload_v2` (needs the `files:write` scope on noodle's token).
   `docker stats` shows the memory limit is actually enforced - if cgroup limits aren't
   delegated, the in-process watchdog and node's heap limit are what's left. not yet built or
   run in a real container: the runner itself is tested locally, the image is not.
-- **what it can and can't do** (kept in sync in three places: the `run_code`
-  tool description, the "using tools" section of the system prompt, and the
-  failure hints from `tools._code_hints()` - change all three together). CAN:
+- **what it can and can't do** (kept in sync in two places: the `run_code`
+  tool description and the failure hints from `tools._code_hints()` - change both together). CAN:
   python + stdlib + numpy/pandas/matplotlib/scipy/sympy (and their deps),
   javascript ES2020, plots and `/out/` files sent to the dm. CANNOT: any network
   (requests, downloads, apis, git, pip/npm), other packages (sklearn, torch,

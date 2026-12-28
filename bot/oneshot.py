@@ -21,7 +21,7 @@ def complete(prompt: str, max_tokens: int = 400, detail: str = "") -> str | None
     (bot/clean_words.py) gets one extra try without it, and is scrubbed if it slips again
     (real incident, dec 18: the promotion dm opened with "damn")."""
     messages = [
-        {"role": "system", "content": state.SYSTEM_PROMPT},
+        {"role": "system", "content": state.VOICE_PROMPT},
         {"role": "user", "content": prompt},
     ]
     swear_retried = False

@@ -12,7 +12,8 @@ client = None
 AUTH_USER_ID = None
 BOT_ID = None
 MENTION_IDS: set = set()
-SYSTEM_PROMPT = ""
+SYSTEM_PROMPT = ""  # persona + memory + tool rules, for replies
+VOICE_PROMPT = ""  # persona only, for scheduled one-off messages (see bot/prompt.py)
 
 # short-term per-conversation memory (in-memory, resets on restart)
 MEMORY: dict = {}

@@ -21,7 +21,7 @@ from slack_sdk import WebClient
 import config
 from bot import history_store, state
 from bot.log import setup_logging
-from bot.prompt import load_prompt
+from bot.prompt import load_into_state
 
 logger = logging.getLogger("noodle")
 
@@ -68,7 +68,7 @@ def main() -> None:
 
         state.app = type("App", (), {"client": client})()
         state.client = OpenAI(api_key=config.OPENAI_API_KEY, base_url=config.AI_ENDPOINT)
-        state.SYSTEM_PROMPT = load_prompt()
+        load_into_state()
         _send_morning_dm()
         time.sleep(15)  # memory writes (and their embeddings) run in background threads
 

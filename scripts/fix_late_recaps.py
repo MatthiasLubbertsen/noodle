@@ -33,7 +33,7 @@ import config
 from bot import fifty_days, history_store, state
 from bot.log import setup_logging
 from bot.matthias_day import is_late, message_recap, recap_created_at, recap_date
-from bot.prompt import load_prompt
+from bot.prompt import load_into_state
 from bot.slack_text import _matthias_day_pinged
 from bot.tz import AMSTERDAM_TZ
 
@@ -199,7 +199,7 @@ def main() -> None:
     # what build_daily_summary needs: the slack client (message counts) and the model
     state.app = type("App", (), {"client": client})()
     state.client = OpenAI(api_key=config.OPENAI_API_KEY, base_url=config.AI_ENDPOINT)
-    state.SYSTEM_PROMPT = load_prompt()
+    load_into_state()
     run(client, noodle_id, args.since, args.dry_run, args.force)
 
 
