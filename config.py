@@ -147,6 +147,13 @@ HACKATIME_POLL_SECONDS = int(os.getenv("HACKATIME_POLL_SECONDS", "600"))
 # was built from comes from the GIT_SHA build arg, there is no env var for it
 GITHUB_REPO = os.getenv("GITHUB_REPO", "MatthiasLubbertsen/noodle")
 
+# --- parcel tracking (bot/parcels.py) ---
+# how often the followed parcels are checked at postnl / dhl / ampere (seconds, at least 5 minutes)
+PARCEL_POLL_SECONDS = max(300, int(os.getenv("PARCEL_POLL_SECONDS", "900")))
+# PRIVATE, optional: the postcode his parcels go to, used when he only sends a code. postnl mostly
+# needs one. no default, and it never reaches the model or the logs.
+PARCEL_POSTCODE = os.getenv("PARCEL_POSTCODE", "")
+
 # how often to check whether matthias got promoted to workspace admin (bot/admin_watch.py)
 ADMIN_POLL_SECONDS = int(os.getenv("ADMIN_POLL_SECONDS", "300"))
 
@@ -254,6 +261,7 @@ NEWS_SEEN_PATH = DATA_DIR / "hackclub_news_seen.json"
 MEMORY_DB_PATH = DATA_DIR / "noodle_memory.db"
 GITHUB_SEEN_PATH = DATA_DIR / "github_seen.json"
 UPTIME_STATE_PATH = DATA_DIR / "uptime_state.json"
+PARCELS_PATH = DATA_DIR / "parcels.json"
 HACKATIME_SEEN_PATH = DATA_DIR / "hackatime_seen.json"
 ADMIN_SEEN_PATH = DATA_DIR / "admin_seen.json"
 # mass invites already sent (bot/invite.py), so a restart never invites twice
