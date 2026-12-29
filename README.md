@@ -179,6 +179,7 @@ noodle/
     sailors_log.py     # channels subscribed to your coding hours + the hourly post
     admin_watch.py     # dm when matthias's slack role goes up (member -> admin)
     release_watch.py   # dm what changed after a new image is deployed (once per build)
+    kiri_watch.py      # one dm when kiri (libracoder/kiri) has its first stable 1.x release
     proactive.py       # quiet hours + daily cap for unprompted pings
     oneshot.py         # one-off persona completion + daily-facts memory rows
     wrapup.py          # end-of-day wrap-up dm

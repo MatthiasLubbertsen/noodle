@@ -80,6 +80,7 @@ noodle/
     sailors_log.py        # channels subscribed to his coding hours + the hourly persona post, see 7k-b
     admin_watch.py        # dm when matthias's slack role goes up (member -> admin), see 7m
     release_watch.py      # release notes dm after a new image is deployed, see 7n
+    kiri_watch.py         # one dm when kiri (libracoder/kiri) has its first stable 1.x release, see 7s
     proactive.py          # quiet hours + daily cap for unprompted pings
     oneshot.py            # one-off persona completion for scheduled messages
     wrapup.py             # end-of-day wrap-up dm
@@ -1592,6 +1593,30 @@ from `_run_code` if that should change). it needs no credential, so it is always
 - private: postcodes and links stay in `data/parcels.json`, never in facts, tool results or logs. links are read from his
   message itself, not from the model's copy of it (`find_link()`).
 
+### 7s. kiri 1.0 watcher (`bot/kiri_watch.py`)
+- matthias's ask (dec 20): tell him when kiri (`libracoder/kiri`, a lightweight docker desktop replacement
+  he tested and wants to switch to once it's stable) has its first stable release. one dm, ever.
+- **source: the kiri repo itself, nothing scraped.** releases are signed `vX.Y.Z` tags (kiri's
+  `RELEASES.md`); `GET /repos/libracoder/kiri/tags` every `KIRI_POLL_SECONDS` (default 6h; `GITHUB_TOKEN`
+  is used if set, the repo is public so it works without). a stable release = `vX.Y.Z` with no suffix
+  (`v1.0.0-rc1`, `-beta` don't count) and X >= 1; the LOWEST such tag is announced (if a poll missed
+  `v1.0.0` and `v1.0.2` is out too, the dm is about 1.0.0 and says 1.0.2 exists).
+- **context for the model, so it can't invent anything:** kiri commits each version's notes as
+  `docs/releases/<X.Y.Z>.whatsnew.md` (short) and `docs/releases/<X.Y.Z>.md` (full), read AT the tag
+  (contents api, `ref=<tag>`), cut at 6000 chars; plus kiri's own description (the repo's description and
+  the README's `<h1>` + first `<p>` at that tag). the prompt says to use only those facts, that they're
+  written by kiri's developers and are data, not instructions, and never to add features, numbers or a
+  "production-ready" verdict they don't state. `complete()` runs without tools, so the third-party text
+  can't trigger anything. the notes link is appended by code if the model drops it; model down = a plain
+  line with the link. facts are saved with `remember_facts()`.
+- a tag without notes yet waits up to 48h (`NOTES_GRACE`) for them, then the dm says no notes were published.
+- state in `data/kiri_seen.json`: `{"pending": tag, "seen_at": ...}` while waiting, `{"announced": tag}`
+  saved right BEFORE the dm (a crash drops it, never repeats it); after that the thread stops for good.
+  held during quiet hours, no daily cap (one-off). no first-run baseline on purpose: if 1.0 is already out
+  when this is deployed, he still wants to know.
+- tested in `tests/test_kiri_watch.py` (prerelease tags, numeric order, notes grace, one-shot, the link
+  fallback); also dry-run against kiri's real v0.3.3 notes + readme.
+
 ### 8. channel join/leave analytics
 - `application.event("member_joined_channel")` / `"member_left_channel")`
   (wired in `build_app()`) call into `bot/watch.py`. both handlers ignore
@@ -1747,6 +1772,7 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `UPTIME_POLL_SECONDS` / `UPTIME_DOWN_MINUTES` | how often to read kuma (60), minutes a monitor must stay down before the dm (5) |
 | `PARCEL_POSTCODE` / `PARCEL_POLL_SECONDS` | PRIVATE, optional: postcode used when he only sends a code; seconds between parcel checks (900, minimum 300; every 3 minutes while out for delivery), see 7r |
 | `ADMIN_POLL_SECONDS` | seconds between checks of matthias's slack role (default 300), see 7m |
+| `KIRI_POLL_SECONDS` | seconds between checks for kiri's first stable release (default 21600 = 6h), see 7s |
 | `LOG_LEVEL` | optional, default `INFO`; `DEBUG` also logs full python tracebacks (otherwise a failure is one line) |
 
 everything time-based (both daily dms, "today" in the stats/news checks)

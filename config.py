@@ -157,6 +157,9 @@ PARCEL_POSTCODE = os.getenv("PARCEL_POSTCODE", "")
 # how often to check whether matthias got promoted to workspace admin (bot/admin_watch.py)
 ADMIN_POLL_SECONDS = int(os.getenv("ADMIN_POLL_SECONDS", "300"))
 
+# how often to check whether kiri (libracoder/kiri) has its first stable 1.x release (bot/kiri_watch.py)
+KIRI_POLL_SECONDS = int(os.getenv("KIRI_POLL_SECONDS", "21600"))
+
 # the "@matthias-day" usergroup: pinging it triggers a "messages sent today" recap.
 # matched by id (<!subteam^ID>); the label "matthias-day" is always matched
 # too as a fallback (catches a plain, unexpanded "@matthias-day" typed as
@@ -269,6 +272,7 @@ ADMIN_SEEN_PATH = DATA_DIR / "admin_seen.json"
 # mass invites already sent (bot/invite.py), so a restart never invites twice
 INVITE_DONE_PATH = DATA_DIR / "invite_done.json"
 RELEASE_SEEN_PATH = DATA_DIR / "release_seen.json"
+KIRI_SEEN_PATH = DATA_DIR / "kiri_seen.json"
 PROACTIVE_STATE_PATH = DATA_DIR / "proactive_state.json"
 MORNING_STATE_PATH = DATA_DIR / "morning_sent.json"
 GAMES_STATE_PATH = DATA_DIR / "games.json"
