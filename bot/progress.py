@@ -44,6 +44,7 @@ _DOING = {
     "parcels": "checking where a parcel is",
     "maintenance": "starting a maintenance job",
     "hackatime": "checking coding time",
+    "sailors_log": "setting up coding updates for a channel",
     "get_weather": "checking the weather",
     "freedom": "talking to freedom",
 }

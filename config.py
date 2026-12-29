@@ -137,7 +137,7 @@ UPTIME_DOWN_MINUTES = max(0.0, float(os.getenv("UPTIME_DOWN_MINUTES", "5")))
 
 # --- hackatime (hack club's wakatime: coding time) ---
 # his hackatime username (or slack id). set = the public `hackatime` tool + the hour
-# milestone posts (every hour in LOGS_CHANNEL_ID, every 5 in MATTHIAS_DAY_CHANNEL_ID).
+# milestone posts (every hour in LOGS_CHANNEL_ID and the channels he subscribed).
 # the api key (hackatime settings page) is only needed if his stats aren't public.
 HACKATIME_USERNAME = os.getenv("HACKATIME_USERNAME", "").strip()
 HACKATIME_API_KEY = os.getenv("HACKATIME_API_KEY", "")
@@ -263,6 +263,8 @@ GITHUB_SEEN_PATH = DATA_DIR / "github_seen.json"
 UPTIME_STATE_PATH = DATA_DIR / "uptime_state.json"
 PARCELS_PATH = DATA_DIR / "parcels.json"
 HACKATIME_SEEN_PATH = DATA_DIR / "hackatime_seen.json"
+# channels that get a post for every hour he codes, see bot/sailors_log.py
+SAILORS_LOG_PATH = DATA_DIR / "sailors_log.json"
 ADMIN_SEEN_PATH = DATA_DIR / "admin_seen.json"
 # mass invites already sent (bot/invite.py), so a restart never invites twice
 INVITE_DONE_PATH = DATA_DIR / "invite_done.json"

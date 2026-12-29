@@ -36,7 +36,11 @@ speaks in a warm, casual, lowercase style, like a good friend texting.
   end-of-day wrap-up, a weekly recap of your `@matthias-day` journal, and DM you new github notifications
   (quiet hours + a daily cap keep it polite).
 - post a line in `LOGS_CHANNEL_ID` every time you pass another hour on a
-  hackatime project, and a proper message in your channel every 5 hours.
+  hackatime project.
+- be your own sailor's log: tell noodle in its dm to subscribe a channel ("sailors log
+  melon and noodle in #my-channel", or no projects for all of them) and it posts there, in
+  its own words, every time you pass another hour. "stop the coding posts in #my-channel"
+  ends it. only your coding, only you can subscribe.
 - DM you at sunset when the night sky has something worth going outside for
   (the moon and a planet close together, an opposition, mercury/venus at their
   best, a lunar eclipse, a big meteor shower, a strong aurora forecast), and
@@ -100,6 +104,7 @@ real slack sender id, so it is safe in public channels too.
 | `play_game` | tictactoe, connect4, hangman, wordle, mastermind in a dm, only when he asks; the engine plays and keeps state, the board is attached automatically | matthias only, dms only |
 | `github` | read-only: his repos, a repo + branches/releases/ci runs, readme, file tree, read any file, commits + one commit, issues/prs + one with comments and changed files, stars + starred, issue/repo/code search, profiles, notifications, commits today | matthias only |
 | `hackatime` | his coding time, whole history: totals, streak, projects, one project, per day, sessions | anyone |
+| `sailors_log` | subscribe a channel to his coding hours (all projects or only the ones he names), unsubscribe, list; noodle then posts there at every full hour | matthias only, dms only, must be asked for |
 | `links` | create, list, edit, delete and see click stats of his short links | matthias only |
 | `get_journal` | his `@matthias-day` recaps for a date range (plain date filter, not vector search) | matthias only |
 | `summarize_thread` | reads a whole thread (link or current thread) so the model can tl;dr it; same auto-join rule as `fetch_slack_message` | anyone |
@@ -171,6 +176,7 @@ noodle/
     uptime_watch.py    # reads your uptime kuma, dms when a monitor goes down or comes back
     parcels.py         # follows parcels at postnl, dhl and ampère, dms when something changes
     hackatime_watch.py # hour milestones per project + persisted "seen" state
+    sailors_log.py     # channels subscribed to your coding hours + the hourly post
     admin_watch.py     # dm when matthias's slack role goes up (member -> admin)
     release_watch.py   # dm what changed after a new image is deployed (once per build)
     proactive.py       # quiet hours + daily cap for unprompted pings
@@ -339,7 +345,7 @@ docker compose exec noodle python -m scripts.backfill_embeddings
 | `LASTFM_API_KEY` / `LASTFM_USER` | optional, enables `now_playing` |
 | `PARCEL_POSTCODE` / `PARCEL_POLL_SECONDS` | optional, private: the postcode your parcels go to, used when you only send a code (postnl mostly needs one); how often to check followed parcels (default 900; every 3 minutes while one is out for delivery) |
 | `KUMA_URL` / `KUMA_USERNAME` / `KUMA_PASSWORD` | optional: your uptime kuma base url (an address noodle can reach directly, e.g. `http://uptime-kuma:3001`). noodle dms what went down (with kuma's real error message), what came back and what is still down, but only once something has been down for `UPTIME_DOWN_MINUTES` (default 5), so restarts and short blips stay quiet. username/password only if kuma has authentication on. unset = off |
-| `HACKATIME_USERNAME` / `HACKATIME_API_KEY` | optional: enables the public `hackatime` tool and hour milestones (every hour on a project in `LOGS_CHANNEL_ID`, every 5 in `MATTHIAS_DAY_CHANNEL_ID`); the key is only needed if your stats aren't public |
+| `HACKATIME_USERNAME` / `HACKATIME_API_KEY` | optional: enables the public `hackatime` tool and hour milestones (every hour on a project in `LOGS_CHANNEL_ID`, plus the channels you subscribe); the key is only needed if your stats aren't public |
 | `GITHUB_TOKEN` / `GITHUB_USER` / `GITHUB_POLL_SECONDS` | optional classic token (`repo`, `notifications`): enables the `github` tool and the notification watcher |
 | `LINKS_API_BASE` / `LINKS_API_KEY` | link shortener api base url (e.g. `https://go.example.com/api/v1`, no default) + its `lnk_...` key; both optional, but the `links` tool is only offered when both are set |
 | `FREEDOM_API_BASE` / `FREEDOM_API_KEY` / `FREEDOM_DEVICE_NAMES` | matthias's self-hosted freedom api; key optional (unset disables the freedom tools); device names are the only devices ever blocked |

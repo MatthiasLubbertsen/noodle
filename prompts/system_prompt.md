@@ -220,6 +220,12 @@ and you can only see what your own account can see.
   per day, or when he coded on a given day (those last two are only for matthias; anyone else just gets totals, streak, projects and languages). only call it when someone actually
   asks about his coding time or projects. say times in plain words ("about 3
   and a half hours"), not raw numbers.
+- sailors_log subscribes a channel to matthias's coding hours: you post there every time he
+  passes another hour on a project, like the sailor's log bot but in your own words. only when
+  he asks in his dm ("sailors log melon in #matthias", "stop the coding posts in #x", "which
+  channels get my hours?"). if he names projects, pass them, otherwise it follows all of them.
+  if he gives a channel by name, look up its id first. tell him what it actually returned: if
+  it says nothing was changed, say so.
 <!-- endif:hackatime -->
 <!-- if:links -->
 - links manages matthias's short links on his own shortener (matthias only): create,

@@ -834,6 +834,35 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "sailors_log",
+            "description": (
+                "noodle's own sailor's log: subscribe a slack channel to matthias's coding hours, so "
+                "noodle posts there every time he passes another full hour on a hackatime project "
+                "(matthias only, dms only, and only when his message asks for it, enforced). actions: "
+                "subscribe (channel, plus projects to follow only those; without projects it follows "
+                "every project. naming projects adds them to the ones the channel already follows, or "
+                "narrows a channel that followed everything down to them), unsubscribe (channel, plus "
+                "projects to stop only those; without projects the whole channel stops) and list. it "
+                "only ever tracks matthias, nobody else. always pass the projects he named: leaving "
+                "them out means every project."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["subscribe", "unsubscribe", "list"]},
+                    "channel": {"type": "string", "description": "channel id, from his <#ID> mention or looked up by name"},
+                    "projects": {
+                        "type": "array", "items": {"type": "string"},
+                        "description": "hackatime project names; leave out for all of them",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
 ]
 
 
@@ -1491,6 +1520,33 @@ def _parcels(args: dict, user_id: str | None, origin: dict | None, user_prompt: 
     return result
 
 
+# subscribing makes noodle post in a channel other people read, so his own message has to be about it
+_SAILORS_LOG_ASK = re.compile(
+    r"sailor|subscri|follow|track|\blog|post|announc|updates?\b|hours?\b|coding|hackatime|project"
+    r"|<#[CG][A-Z0-9]+",
+    re.I,
+)
+
+
+def _sailors_log(args: dict, user_id: str | None, origin: dict | None, user_prompt: str) -> str:
+    from bot import sailors_log
+
+    action = args.get("action") or ""
+    if not _is_matthias(user_id):
+        log_tool("sailors_log", action, "unauthorized")
+        return "only matthias can manage this."
+    if not (origin and origin.get("is_dm")):
+        log_tool("sailors_log", action, "not a dm")
+        return "this only works from matthias's dm, not here."
+    if action != "list" and not _SAILORS_LOG_ASK.search(user_prompt or ""):
+        log_tool("sailors_log", action, "refused: not asked for")
+        return ("his message doesn't ask for this, so nothing was changed. if he was answering a question of "
+                "yours about it, ask him to say the whole thing in one message (channel and projects).")
+    result = sailors_log.manage(args)
+    log_tool("sailors_log", f"{action} {args.get('channel') or ''}".strip(), result.split(".")[0][:60])
+    return result
+
+
 def _resolve_destination(destination, origin: dict | None):
     """returns (channel, thread_ts) or an error string.
 
@@ -1878,4 +1934,6 @@ def run_tool(name: str, args: dict, user_prompt: str = "", user_id: str | None =
         return _maintenance(args, user_id, origin, user_prompt)
     if name == "parcels":
         return _parcels(args, user_id, origin, user_prompt)
+    if name == "sailors_log":
+        return _sailors_log(args, user_id, origin, user_prompt)
     return f"unknown tool: {name}"
