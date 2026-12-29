@@ -43,6 +43,9 @@ MODEL = os.getenv("MODEL", "gpt-4o-mini")
 # (~$0.01/1M tokens), multilingual, 32k context - deliberately not a :free
 # model (those come with retention/quality tradeoffs not worth it here).
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "qwen/qwen3-embedding-8b")
+# cheap, fast model that writes the "on it" line when a slow tool call takes a while and the main
+# model didn't write one itself (bot/progress.py). small and non-reasoning on purpose: it must be quick
+ONIT_MODEL = os.getenv("ONIT_MODEL", "upstage/solar-mini-4-5")
 
 # --- channels ---
 # comma separated channel ids where noodle replies to mentions.
@@ -134,7 +137,7 @@ UPTIME_DOWN_MINUTES = max(0.0, float(os.getenv("UPTIME_DOWN_MINUTES", "5")))
 
 # --- hackatime (hack club's wakatime: coding time) ---
 # his hackatime username (or slack id). set = the public `hackatime` tool + the hour
-# milestone posts (every hour in LOGS_CHANNEL_ID, every 5 in MATTHIAS_DAY_CHANNEL_ID).
+# milestone posts (every hour in LOGS_CHANNEL_ID and the channels he subscribed).
 # the api key (hackatime settings page) is only needed if his stats aren't public.
 HACKATIME_USERNAME = os.getenv("HACKATIME_USERNAME", "").strip()
 HACKATIME_API_KEY = os.getenv("HACKATIME_API_KEY", "")
@@ -144,8 +147,18 @@ HACKATIME_POLL_SECONDS = int(os.getenv("HACKATIME_POLL_SECONDS", "600"))
 # was built from comes from the GIT_SHA build arg, there is no env var for it
 GITHUB_REPO = os.getenv("GITHUB_REPO", "MatthiasLubbertsen/noodle")
 
+# --- parcel tracking (bot/parcels.py) ---
+# how often the followed parcels are checked at postnl / dhl / ampere (seconds, at least 5 minutes)
+PARCEL_POLL_SECONDS = max(300, int(os.getenv("PARCEL_POLL_SECONDS", "900")))
+# PRIVATE, optional: the postcode his parcels go to, used when he only sends a code. postnl mostly
+# needs one. no default, and it never reaches the model or the logs.
+PARCEL_POSTCODE = os.getenv("PARCEL_POSTCODE", "")
+
 # how often to check whether matthias got promoted to workspace admin (bot/admin_watch.py)
 ADMIN_POLL_SECONDS = int(os.getenv("ADMIN_POLL_SECONDS", "300"))
+
+# how often to check whether kiri (libracoder/kiri) has its first stable 1.x release (bot/kiri_watch.py)
+KIRI_POLL_SECONDS = int(os.getenv("KIRI_POLL_SECONDS", "21600"))
 
 # the "@matthias-day" usergroup: pinging it triggers a "messages sent today" recap.
 # matched by id (<!subteam^ID>); the label "matthias-day" is always matched
@@ -216,6 +229,30 @@ LOGS_CHANNEL_ID = os.getenv("LOGS_CHANNEL_ID", "")
 JOIN_EPHEMERAL_MESSAGE = os.getenv(
     "JOIN_EPHEMERAL_MESSAGE", "hey {user}, welcome! say hi and introduce yourself :)"
 )
+# what happens with the @matthias-day ping group when someone joins the watched channel:
+# "button" (default) = nobody is added, the ephemeral above gets a button to opt in;
+# "auto" = the old behaviour, every joiner is added right away (no button).
+JOIN_GROUP_MODE = os.getenv("JOIN_GROUP_MODE", "button").strip().lower()
+# the button's label (slack cuts it off at 75 characters)
+JOIN_BUTTON_LABEL = os.getenv("JOIN_BUTTON_LABEL", "ping me for the daily update")
+# what the person who clicked gets to see (only them): added, already in it, or it failed
+JOIN_BUTTON_ADDED_MESSAGE = os.getenv(
+    "JOIN_BUTTON_ADDED_MESSAGE", "done, you're in the ping group now :)"
+)
+JOIN_BUTTON_ALREADY_MESSAGE = os.getenv(
+    "JOIN_BUTTON_ALREADY_MESSAGE", "you're already in the ping group :)"
+)
+JOIN_BUTTON_FAILED_MESSAGE = os.getenv(
+    "JOIN_BUTTON_FAILED_MESSAGE", "that didn't work, try the button again in a bit"
+)
+
+# --- one-off mass invite (bot/invite.py) ---
+# at INVITE_AT ("YYYY-MM-DD HH:MM", amsterdam time) noodle invites INVITE_USERS (comma separated
+# user ids) to INVITE_CHANNEL_ID (default: the watched channel) with its own account, once, in
+# small batches. needs channels:write on SLACK_USER_TOKEN. any of the three empty = off.
+INVITE_AT = os.getenv("INVITE_AT", "")
+INVITE_USERS = os.getenv("INVITE_USERS", "")
+INVITE_CHANNEL_ID = os.getenv("INVITE_CHANNEL_ID", "") or WATCHED_CHANNEL_ID
 
 # --- paths ---
 SYSTEM_PROMPT_PATH = BASE_DIR / "prompts" / "system_prompt.md"
@@ -227,13 +264,21 @@ NEWS_SEEN_PATH = DATA_DIR / "hackclub_news_seen.json"
 MEMORY_DB_PATH = DATA_DIR / "noodle_memory.db"
 GITHUB_SEEN_PATH = DATA_DIR / "github_seen.json"
 UPTIME_STATE_PATH = DATA_DIR / "uptime_state.json"
+PARCELS_PATH = DATA_DIR / "parcels.json"
 HACKATIME_SEEN_PATH = DATA_DIR / "hackatime_seen.json"
+# channels that get a post for every hour he codes, see bot/sailors_log.py
+SAILORS_LOG_PATH = DATA_DIR / "sailors_log.json"
 ADMIN_SEEN_PATH = DATA_DIR / "admin_seen.json"
+# mass invites already sent (bot/invite.py), so a restart never invites twice
+INVITE_DONE_PATH = DATA_DIR / "invite_done.json"
 RELEASE_SEEN_PATH = DATA_DIR / "release_seen.json"
+KIRI_SEEN_PATH = DATA_DIR / "kiri_seen.json"
 PROACTIVE_STATE_PATH = DATA_DIR / "proactive_state.json"
 MORNING_STATE_PATH = DATA_DIR / "morning_sent.json"
 GAMES_STATE_PATH = DATA_DIR / "games.json"
-MESSAGE_COUNTS_PATH = DATA_DIR / "message_counts.json"
+MESSAGE_AVERAGE_PATH = DATA_DIR / "message_average.json"
+# threads/channels matthias told noodle to shut up in, see bot/mute.py
+MUTED_PATH = DATA_DIR / "muted.json"
 # embeddings the ai endpoint couldn't do yet, kept until it can (bot/embed_queue.py)
 EMBED_QUEUE_PATH = DATA_DIR / "embed_queue.json"
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")

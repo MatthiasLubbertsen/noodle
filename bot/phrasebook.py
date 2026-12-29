@@ -7,8 +7,9 @@ sorry)". instead these pick a template and fill it from small word pools, so
 the result is short, varied and still in noodle's voice (lowercase, warm, a
 little dry) without a single token of model involved.
 
-scope, deliberately: scheduled and proactive messages only - the morning dm,
-the wrap-up, the recaps. NOT chat replies. when matthias actually talks to
+scope, deliberately: scheduled and proactive messages only - the weather, the
+news, the recaps. the morning greeting and the wrap-up have their own plain
+fallbacks, without an apology (AGENTS.md 4c-v). NOT chat replies. when matthias actually talks to
 noodle and the model is down, faking a conversational answer would be
 pretending to have understood him; handlers.py still says plainly that the
 brain is the thing that's down.
@@ -70,11 +71,3 @@ def with_facts(topic: str, facts: str) -> str:
     """
     handover = random.choice(_HANDOVER).format(topic=topic)
     return f"{random.choice(_BRAIN)}, {handover}:\n{facts}"
-
-
-def greeting(opener: str) -> str:
-    """a greeting that still greets. `opener` is the real greeting line (from
-    matthias's greeting api, or the plain local one) - only the apology after
-    it is assembled here, and it stays to one short clause."""
-    opener = opener.rstrip(" .!,-")
-    return f"{opener} - {aside()}."

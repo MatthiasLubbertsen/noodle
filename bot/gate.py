@@ -33,6 +33,48 @@ GATE_INSTRUCTIONS = (
 REPLY_THRESHOLD = 0.6
 
 
+def ask_jev(state_text: str, instructions: str, detail: str, threshold: float) -> float | None:
+    """jev's calibrated 0-1 probability that the yes/no question `instructions` answers yes for
+    `state_text`. None on any failure (the caller then defaults to no). logs the outcome."""
+    payload = json.dumps(
+        {
+            "state": state_text,
+            "questions": {"should_reply": {"type": "noul", "instructions": instructions}},
+        }
+    ).encode("utf-8")
+    url = config.AI_ENDPOINT.rstrip("/") + JEV_URL_SUFFIX
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {config.OPENAI_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            status = resp.status
+            data = json.loads(resp.read().decode("utf-8"))
+        probability = data["answers"]["should_reply"]["noul"]
+        log_hcai(
+            "jev",
+            f"{status} ({'yes' if probability > threshold else 'no'}, p={probability:.2f})",
+            detail=detail,
+        )
+        return float(probability)
+    except urllib.error.HTTPError as exc:
+        log_hcai("jev", str(exc.code), detail=detail)
+        logger.exception("jev check failed; defaulting to no")
+        return None
+    except Exception:  # noqa: BLE001
+        log_hcai("jev", "error", detail=detail)
+        logger.exception("jev check failed; defaulting to no")
+        # when unsure (e.g. a backend hiccup) stay quiet rather than risk
+        # noodle spamming a channel it wasn't actually asked to join.
+        return None
+
+
 def should_reply_unprompted(user_text: str, conv_key: str) -> bool:
     """fast/cheap check via jev: is it a good idea for noodle to reply here?"""
     text = (user_text or "").strip()
@@ -52,43 +94,5 @@ def should_reply_unprompted(user_text: str, conv_key: str) -> bool:
     context = "\n".join(recent)
     state_text = f"recent conversation:\n{context}\n\nnew message:\n{text}"
 
-    payload = json.dumps(
-        {
-            "state": state_text,
-            "questions": {
-                "should_reply": {"type": "noul", "instructions": GATE_INSTRUCTIONS}
-            },
-        }
-    ).encode("utf-8")
-    url = config.AI_ENDPOINT.rstrip("/") + JEV_URL_SUFFIX
-    req = urllib.request.Request(
-        url,
-        data=payload,
-        headers={
-            "Authorization": f"Bearer {config.OPENAI_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            status = resp.status
-            data = json.loads(resp.read().decode("utf-8"))
-        probability = data["answers"]["should_reply"]["noul"]
-        decision = probability > REPLY_THRESHOLD
-        log_hcai(
-            "jev",
-            f"{status} ({'yes' if decision else 'no'}, p={probability:.2f})",
-            detail=detail,
-        )
-        return decision
-    except urllib.error.HTTPError as exc:
-        log_hcai("jev", str(exc.code), detail=detail)
-        logger.exception("jev gate check failed; defaulting to no")
-        return False
-    except Exception:  # noqa: BLE001
-        log_hcai("jev", "error", detail=detail)
-        logger.exception("jev gate check failed; defaulting to no")
-        # when unsure (e.g. a backend hiccup) stay quiet rather than risk
-        # noodle spamming a channel it wasn't actually asked to join.
-        return False
+    probability = ask_jev(state_text, GATE_INSTRUCTIONS, detail, REPLY_THRESHOLD)
+    return probability is not None and probability > REPLY_THRESHOLD

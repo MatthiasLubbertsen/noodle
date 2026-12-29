@@ -5,7 +5,7 @@ import urllib.request
 
 import config
 from bot.httpjson import USER_AGENT
-from bot.oneshot import complete, remember_facts
+from bot.oneshot import complete, one_message, remember_facts
 
 logger = logging.getLogger("noodle")
 
@@ -133,5 +133,5 @@ def compose_message(old: str, new: str) -> str | None:
     if not diff:
         return None
     remember_facts("release notes", f"deployed {old[:7]} -> {new[:7]}\n{diff}")
-    text = complete(PROMPT + diff, max_tokens=250)
+    text = one_message(complete(PROMPT + diff, max_tokens=250))
     return text or "i just got updated, but i can't put into words what changed. check the commits."

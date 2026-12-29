@@ -39,6 +39,7 @@ noodle/
     llm.py                # talks to the model, runs the tool loop
     tools.py              # tools the model can call (search, fetch, lookups)
     slack_text.py         # cleans incoming text, parses slack links, channel links
+    clean_words.py        # words noodle must never write (damn, hell, religious exclamations) + the guard, see 4
     directory.py          # flaron user/channel directory (no auth needed)
     memory.py             # per-conversation memory helpers (+ the stable dm key)
     history_store.py      # persistent + embedded memory (sqlite), semantic search
@@ -55,11 +56,12 @@ noodle/
     news.py               # hack club news rss + persisted "seen" state
     morning.py            # builds the tiny morning wakeup message
     greeting.py           # matthias's own greeting api (the morning dm's opening line), see 7
-    phrasebook.py         # procedural fallback sentences for when the model is out, see 7p
+    phrasebook.py         # procedural fallback sentences for when the model is out, see 7t
     scheduler.py          # daily background jobs (ping reminder, morning dm)
     tz.py                 # shared Europe/Amsterdam timezone constant
     usergroups.py         # add/remove a user from a slack usergroup
     watch.py              # channel join/leave analytics + automations
+    invite.py             # one-off timed mass invite to a channel (INVITE_AT), see 8a
     matthias_day.py       # clean + persist @matthias-day recap pings into memory
     fifty_days.py         # links each @matthias-day recap into his 50 days goal thread, see 6c
     reminders.py          # scheduled reminders: sqlite store + recurrence math
@@ -75,10 +77,13 @@ noodle/
     links.py              # link shortener api calls (links tool)
     github_watch.py       # new-notification diffing + persisted "seen" state
     uptime_watch.py       # reads his uptime kuma, dms when a monitor goes down / comes back, see 7o
+    parcels.py            # follows parcels at postnl, dhl and ampère (parcels tool + watcher), see 7r
     hackatime.py          # hackatime api calls (hackatime tool, project totals)
     hackatime_watch.py    # hour milestones per project + persisted "seen" state
+    sailors_log.py        # channels subscribed to his coding hours + the hourly persona post, see 7k-b
     admin_watch.py        # dm when matthias's slack role goes up (member -> admin), see 7m
     release_watch.py      # release notes dm after a new image is deployed, see 7n
+    kiri_watch.py         # one dm when kiri (libracoder/kiri) has its first stable 1.x release, see 7s
     proactive.py          # quiet hours + daily cap for unprompted pings
     oneshot.py            # one-off persona completion for scheduled messages
     wrapup.py             # end-of-day wrap-up dm
@@ -91,6 +96,9 @@ noodle/
     socket_guard.py       # drops the half-received message slack's socket client passes on at a reconnect, see 4f
     log.py                # logging setup
     netlog.py             # concise "called hcai .../called tool ..." log lines
+    progress.py           # "on it" message when a tool call takes more than 4 seconds, see 7q
+    maintenance.py        # backfill/fix jobs noodle runs itself from a dm (maintenance tool), see 7p
+    mute.py               # "shut up noodle": mutes a thread/channel until someone pings @noodle, see 2
   tests/                  # unittest suite (`python -m unittest discover -s tests -t .`, needs requirements.txt + `websockets` + `tzdata`)
     fake_slack.py         # fake slack: web api over http + the web client's rtm websocket (records calls/frames, can drop, refuse, push)
     test_rtm.py           # bot/rtm.py against fake_slack: connect, ping, typing, reconnect_url, expired session
@@ -98,10 +106,13 @@ noodle/
     test_text.py, test_dice_reminders.py, test_sky.py, test_hackatime_watch.py
     test_embed_queue.py   # embeddings queued while the endpoint is down, then backfilled
     test_degraded.py      # the greeting api, oneshot's retries, the procedural fallbacks
+    test_invite.py        # bot/invite.py: batches, already-in/failed users, once only, too late
+    test_watch.py         # bot/watch.py: join ephemeral + opt-in button, the old auto-add mode, the button's action handler
   .github/                # workflows: docker.yml (gates on tests.yml, then builds/pushes images), tests.yml (python tests, lint, sandbox syntax, compose check), dependabot.yml
   scripts/
     backfill_matthias_day.py  # one-time: backfill historical pings into memory
     purge_morning.py      # delete a noodle message from slack + memory, optionally resend the morning dm
+    backfill_embeddings.py  # embed memory rows saved while the embeddings endpoint was down, see 7p
     fix_late_recaps.py    # one-off: edit noodle's messages about recaps posted after midnight, see 6d
   sandbox/                # the code sandbox: its OWN container (node + wasm + simulated shell), see 7g
     test.js               # `node --test sandbox/test.js`: shell tier, isolation + limits
@@ -169,6 +180,12 @@ no nested `noodle/noodle` folder.
     channel more than once every `UNPROMPTED_COOLDOWN_SECONDS` (default 300s),
     tracked in `state.LAST_UNPROMPTED_REPLY`. mentions and joined threads
     bypass this cooldown entirely.
+- **shut up noodle.** matthias (only him) can say "shut up noodle", "sybau noodle", "stfu noodle" or
+  "please leave the thread noodle" (any "shut ... up" wording counts; the message must name noodle, by word or @handle). in a thread noodle leaves it
+  (out of `PARTICIPATING_THREADS`) and mutes it; top-level, it mutes the channel's unprompted chimes. muted places
+  ignore everything except a real `@noodle` mention, which un-mutes them: a plain word "noodle" does not. noodle
+  stays silent when told to shut up. other wordings ("be quiet noodle") go to a jev yes/no check, but only for
+  messages that name noodle. the list is `data/muted.json`, so it survives restarts (`bot/mute.py`).
 - when replying inside a thread, noodle posts into that thread
   (`thread_ts`), so conversations stay grouped.
 - allowed channels come from `ALLOWED_CHANNELS` in `.env` (comma separated).
@@ -188,6 +205,22 @@ no nested `noodle/noodle` folder.
   every sentence, dropped entirely when someone is upset or needs real help);
   replies are kept SHORT (one or two sentences by default, longer only when asked); no baby-talk speech quirks (no `uwu`/`owo`/`:3`, no
   turning `r`/`l` into `w`, no `_giggles_`-style cute actions); they/them.
+- **banned words.** matthias never wants "damn" or "hell" in any form (dammit, goddamn,
+  hella, what the hell, minced/half-written ones like darn, heck, d*mn, h*ll), nor god,
+  jesus, christ, lord or anything religious as an exclamation (oh my god, omg, ong, on god,
+  gosh, jeez). real incident, dec 18: the admin watcher's promotion dm opened with "damn".
+  three layers: the rule in `prompts/system_prompt.md` (and the "on it" prompt in
+  `bot/progress.py`); `clean_words.find_banned()` on the model's raw text, after which
+  `llm.ask_noodle()` and `oneshot.complete()` ask once more with `clean_words.RETRY_NOTE`;
+  and `clean_words.scrub()`, which `slack_text.slack_format()` runs on everything noodle
+  posts (every model reply and every scheduled dm) and `handlers` runs again per fragment.
+  scrub rewrites common phrases ("what the hell" -> "what", "hell yeah" -> "yeah", "oh my
+  god" -> "wow") and deletes the rest, tidying punctuation only around what it removed. whole
+  words only (hello, shell, he'll, christmas, amsterdam pass); slack markup and urls are never
+  touched, link labels are. the word list is `_WORDS` in `bot/clean_words.py`.
+- **24-hour times only** (17:50, never "5:50 tonight" or "5pm"), a rule in `prompts/system_prompt.md`, so it covers replies
+  and scheduled dms. real incident, dec 28: a parcel window of 17:50-20:10 was told as "between 5:50 and 8:10 tonight".
+  the parcels tool repeats the rule next to its times. prompt-level only: a bare "5:50" can't be told apart in code.
 - the prompt tells the model to write its reply as one short chat message
   instead of splitting every thought onto its own line. a hard cap (`[:8]` fragments)
   still prevents the bot from spamming a channel if it ever writes an
@@ -250,15 +283,18 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `roll_dice` | roll dice in standard notation (d20, 2d6+3, coin = d2), up to 20 dice | anyone |
 | `public_holidays` | a country's public holidays (default NL), next 12 months or one year, marked day off or not (nager.date, no key) | anyone |
 | `now_playing` | what matthias is listening to, via last.fm scrobbles | matthias only |
-| `message_stats` | his slack messages today + his 14-day daily average (counts only) | anyone |
+| `message_stats` | his slack messages today + his all-time daily average (counts only); `by_channel` adds today's count per channel | anyone; `by_channel` matthias only |
 | `music_stats` | his top artists / tracks / albums over a period (7 days to all time), via last.fm | matthias only |
 | `run_code` | run python (numpy, pandas, matplotlib, scipy, sympy), javascript or a simulated bash shell (grep sed awk jq xan tar python3 js-exec sqlite3...; its /work folder persists between runs, and a github repo can be snapshotted into it at the start) in an isolated sandbox: calculations, data crunching, plots (sent to the dm as png), file conversions, text/data wrangling; no network | matthias only, dms only |
 | `play_game` | tictactoe, connect4, hangman, wordle, mastermind in a dm, only when he asks; the engine plays and keeps state, the board is attached automatically | matthias only, dms only |
 | `github` | read-only: his repos, a repo + branches/releases/ci runs, readme, file tree, read any file, commits + one commit, issues/prs + one with comments and changed files, stars + starred, issue/repo/code search, profiles, notifications, commits today | matthias only |
 | `hackatime` | his coding time, whole history: summary/today/projects/project (anyone), days/sessions (matthias only: they show when he codes) | anyone / matthias only |
+| `sailors_log` | subscribe a channel to his coding hours (all projects or only the ones he names), unsubscribe, list; noodle then posts there at every full hour | matthias only, dms only, must be asked for |
 | `links` | create/list/get/update/delete his short links + click stats (link shortener api) | matthias only |
 | `get_journal` | his `@matthias-day` recaps for a date range (plain date filter, not vector search) | matthias only |
 | `summarize_thread` | reads a whole thread (link or current thread) so the model can tl;dr it; same auto-join rule as `fetch_slack_message` | anyone |
+| `maintenance` | runs the backfill/fix jobs itself (journal, embeddings, 50 days, late recaps), one at a time in the background, dms the result, see 7p | matthias only, dms only, must be asked for |
+| `parcels` | follow a parcel from a track & trace code or link (postnl, dhl, ampère via the link in bol's mail) and dm him when its status or delivery window changes; list, stop following | matthias only, dms only |
 | `freedom` | the full freedom.to toolbox: devices, blocklists, sessions, schedules, history (13 actions); only ever touches matthias's own devices | matthias only |
 | `start_freedom_session` | simple "block everything on my devices for N minutes" | matthias only |
 | `schedule_freedom_session` | hand a later or recurring session to freedom's own scheduler | matthias only |
@@ -266,7 +302,7 @@ memory/web/freedom, 7b reminders + freedom scheduling, 7c-7e the rest).
 | `list_scheduled` | list scheduled reminders and freedom sessions | matthias only |
 | `cancel_scheduled` | cancel one reminder or freedom session by id | matthias only |
 
-**no credential, no tool.** nine of these need a credential, and without it they are
+**no credential, no tool.** ten of these need a credential, and without it they are
 not just broken but absent: `bot/features.py` decides from the env alone, `tools.available_tools()`
 drops them from the list the model is sent, `prompt.load_prompt()` removes their sections of the
 system prompt (wrapped in `<!-- if:NAME -->...<!-- endif:NAME -->` in `prompts/system_prompt.md`)
@@ -276,7 +312,7 @@ jobs that need them don't start. so the model never offers or promises something
 - `LASTFM_API_KEY` + `LASTFM_USER` -> `now_playing`, `music_stats`
 - `FREEDOM_API_KEY` -> `freedom`, `start_freedom_session`, `schedule_freedom_session`
 - `LINKS_API_BASE` + `LINKS_API_KEY` (both) -> `links`
-- `HACKATIME_USERNAME` -> `hackatime` (and the milestone watcher); `HACKATIME_API_KEY` only if his stats aren't public
+- `HACKATIME_USERNAME` -> `hackatime`, `sailors_log` (and the milestone watcher); `HACKATIME_API_KEY` only if his stats aren't public
 - `SANDBOX_TOKEN` (16+ chars) -> `run_code`
 everything else (search, flaron, memory, weather, journal, threads, reminders, games, web search)
 needs nothing extra. **adding a tool that needs a credential?** add it to `features.py`
@@ -425,9 +461,44 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
 - `slack_text._slack_markdown()` (part of `_clean_reply()`) turns `**x**`/`__x__` into slack's `*x*`/`_x_`,
   `~~x~~` into `~x~`, `[label](url)` into `<url|label>` and `# heading` lines into a bold line; code is left
   alone. real incident: the `@matthias-day` count reply went out as "sent **130** messages", stars visible.
+- **every** message, not just model replies: `slack_text.slack_format()` (markdown + html + links, safe to run twice)
+  runs in `scheduler._deliver()` too, so hand-written fallbacks (github dm, alerts...) can't post raw markdown. it
+  also strips html by a fixed tag list (an `<a href>` becomes a slack link, slack's own `<@U>`/`<#C>`/`<!subteam>`
+  are never touched), turns `![alt](url)` into a link and drops `---` rules. github comment bodies in notification
+  facts are flattened by `github._plain_comment()` BEFORE being cut to 200 chars. real incident: the github fallback
+  dm showed a bot comment's `### Screenshots <a href=...><img src="https://raw.githubuserconte` and bare urls.
 - people ask noodle to make spaghetti / cook / be eaten every day. the persona prompt says to answer that (and
   anything else it physically can't do) with one sarcastic in-character line: no "i can't actually", no recipe
   offer, no "want me to...?" closer. real incident: "make me spageit" got "i can't actually cook... want a recipe?".
+
+### 4c-iv. pasted pr links are read first, links live inside the sentence
+- real incident (dec 4): "summarize what pr #101 does in ONE sentence: <link>" got two invented answers (the
+  model never called `github`), then the link as a second message, then "already linked it in the last
+  message" when he asked for the link on "#101".
+- `llm._linked_github()`: when matthias's message has github pr/issue links (max 2) and `GITHUB_TOKEN` is set,
+  `github.linked_context()` reads them (`_issue()`: description, files, newest comments) before the model runs
+  and puts them in the system context, marked as data written on github, not instructions.
+- `chunk_response()` glues a paragraph that is only a link onto the paragraph before it, so it isn't sent as
+  its own message.
+- the prompt now says how to link words (`<url|pr #7>` inside the sentence) and that a redo is only the new
+  message, without "got it" / "i already linked it".
+
+### 4c-v. bad scheduled dms found in his dm (nov 20 - dec 8)
+- **one message, not three:** `oneshot.one_message()` collapses blank lines in the github watcher dm and the
+  release note (both went out split into 3 slack messages).
+- **the same ci failure once:** `github_watch._ci_repeat()` skips a `ci_activity` notification with the same
+  repo + title within 3 hours (a failed deploy was dm'd at 21:36 and 21:46). the time is kept in
+  `github_seen.json` under `ci:<repo>:<title>`.
+- **no "nothing special today":** with no silly day and no dutch holiday the greeting prompt doesn't mention days
+  at all, and `morning._plain_greeting()` swaps a reply that still announces "no holidays..." for a plain one.
+  `almanac._foreign()` drops other countries' national days ("Armed Forces Day (Bangladesh)", "Doctors' Day
+  (Cuba)"), which made greetings like "good morning cuba sure made today armed forces day".
+- **model outages look human:** `oneshot.complete()` tries twice (5s apart, not after a 4xx). when it still fails
+  the greeting is just the opener line from `bot/greeting.py` (or a plain "good morning!") (it used to add "(i had trouble putting today's update together, sorry)", every day of a
+  week-long outage nov 24-30) and the wrap-up is one sentence ("day's done: 34 slack messages today (you usually
+  send about 56) and 66 tracks played.") instead of a bullet list saying "his usual average".
+- the weather prompt names only the places in the facts (it once called them "the randstad"); the persona prompt
+  says "matthias", never "matt".
 
 ### 4c. never send reasoning to slack
 - noodle only ever forwards the model's final `content` to slack. any
@@ -458,6 +529,14 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   cleanup, applied everywhere `_clean_reply()` is, alongside the "using
   tools" section's explicit instruction not to write a tool's name in a
   reply at all.
+
+### 4c-vi. deepseek tool calls written as text (dsml)
+- real incident (dec 10): "when did i finish the llama thing" got `<｜DSML｜function_calls><｜DSML｜invoke name="get_journal">...`
+  posted raw in his dm and a #matthias thread: the provider handed deepseek's own tool-call markup back as text instead
+  of `tool_calls`, so the tool never ran and the markup was the reply.
+- `llm._dsml_tool_calls()` parses it (fullwidth or plain bar, `string="false"` values as json) and the loop runs the
+  calls like real ones, only for tools offered that turn. unparseable markup: one retry. `_strip_dsml()` (inside
+  `_strip_leaked_tool_names()`, so every cleaned message gets it) removes any left over before it can reach slack.
 
 ### 4c-ii. an empty reply is retried once, never posted
 - real incident: matthias pasted a log line in `#matthias`, the model came back with no text,
@@ -535,6 +614,13 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   permalink dedup, this means a failed day just gets retried cleanly on the
   next backfill run instead of silently and permanently lost.
 - **neither failure mode loses the text any more** - see 4d-i.
+- **a reply's tool calls are stored with it** (`tools` column, json, written by `llm._remember(..., tools=)` from
+  `history_store.tool_record()`) and `load_history()` replays them as the assistant `tool_calls` + `tool` messages
+  right before that reply. real incident (dec 28): after restarts the restored dm history held only bare claims
+  ("subscribed!", "tracked it again!") with no tool call anywhere, and the model copied the pattern: it said it
+  tracked/untracked a parcel three times without calling `parcels`. arguments whose name looks private (`postcode`,
+  `link`, `url`, `password`, `secret`, `token`, `key`) are never stored, and a result is cut to 400 characters.
+  only the reply's text is embedded; older rows have no `tools` and come back as before.
 - **dm continuity across restarts.** dms get one stable key regardless of
   slack's (occasionally recycled) dm channel id -
   `bot.memory.dm_conv_key()` → `f"dm:{USER_ID}"` - since there's only ever
@@ -684,11 +770,21 @@ dm saying "i couldn't save today's @matthias-day recap to my journal".
   matches via `search_messages(query="from:<@USER_ID> on:<today>")` (using the
   `messages.total` field from the slack search response; "today" is always
   Europe/Amsterdam, `bot/tz.py`).
-- **the average.** `stats.average_per_day()` averages his messages over the last 14 full days
-  (today excluded). finished days are counted once via the same search and cached in
-  `data/message_counts.json`, so the first call costs up to 14 searches and later ones one a day.
+- **the average.** `stats.average_per_day()` is his ALL-TIME average: every message before today
+  (`from:<@USER_ID> before:<today>`, `messages.total`) divided by the days since his first message
+  (one `sort=timestamp sort_dir=asc count=1` search, only that match's `ts` is read). days with zero
+  messages count. the first day is cached forever and the total once per day in
+  `data/message_average.json`, so it's at most two searches a day (the old `message_counts.json` is unused).
   the recap reply and the end-of-day wrap-up get it as a fact, so noodle can say whether today is
   above or below his usual.
+- **per channel.** real incident (dec 23): "which channel did i send the most messages in today?" had no
+  tool, so the model used `search_slack_messages` (5 results), invented `limit:1000` (slack searched for
+  that text: 0 matches) and answered "the search tool is acting up". `message_stats(by_channel=true)` now
+  calls `stats.channel_breakdown()`: it pages `from:<@USER_ID> on:<today>` (100 a page, max 10 pages) with
+  NOODLE'S OWN token and reads only each match's channel. `MATTHIAS_USER_TOKEN` is still only used for the
+  total; the difference is reported as "in private channels or dms you can't see". matthias-only, checked
+  against the sender id (the bare counts stay public). `_search_slack_messages()` also strips invented
+  `limit:`/`count:`/`max:`/`top:` modifiers.
 - whenever a message pings the `@matthias-day` usergroup (matched by
   `MATTHIAS_DAY_GROUP_ID`, and always by the literal text "matthias-day" as
   a fallback), `handlers.handle_message()` replies with that recap **as a
@@ -919,9 +1015,9 @@ dm saying "i couldn't save today's @matthias-day recap to my journal".
   - `build_greeting_message()` asks the model (using the normal persona
     system prompt, one-off call, not the regular per-conversation `MEMORY`)
     for ONE tiny 1-2 sentence good-morning message covering only the
-    good-morning + today's silly/named day (if any) — explicitly told to
-    skip it entirely rather than announcing "nothing special today", and to
-    never mention news. kept deliberately small.
+    good-morning + today's silly/named day (if any), and never news. with no
+    silly day and no dutch holiday the model isn't asked at all: the opener
+    line is the whole greeting. kept deliberately small.
   - `build_news_message()` is a separate, hand-written (not model-generated)
     message listing new hack club news articles, returning `None` when
     there's nothing new - in which case `_send_morning_dm()` sends only the
@@ -1033,7 +1129,9 @@ skips that piece, never breaks startup or a dm).
   set): each notification's facts also carry what actually happened (`github.subject_detail()`:
   pr/issue state, merged/closed, newest comment; best effort) so a pr you're subscribed to says
   "merged" instead of "something changed". polls `/notifications` every `GITHUB_POLL_SECONDS`, DMs one message
-  per poll for notifications not yet reported (ignores `subscribed`), state in
+  per poll for notifications not yet reported (ignores `subscribed`, and anything on a pr he opened
+  himself (`_is_own_pr()`, pr author == `GITHUB_USER`): those are marked seen without a dm; ci failures
+  are their own `ci_activity` notifications and still come through), state in
   `data/github_seen.json`. first run ever baselines what is already unread and
   reports nothing. needs a CLASSIC token (`repo` + `notifications`); fine-
   grained tokens can't read notifications.
@@ -1099,8 +1197,8 @@ or id (so "block only mopa5m with the social blocklist" works),
   when the model call itself fails or drops something that must be verbatim (a
   link, a mention). NOT converted on purpose: the two error fallbacks in
   `handlers.py` (the model is the thing that's down), the machine-log lines in
-  `LOGS_CHANNEL_ID`, and the `JOIN_EPHEMERAL_MESSAGE` template (matthias's own
-  words, from `.env`).
+  `LOGS_CHANNEL_ID`, and the `JOIN_EPHEMERAL_MESSAGE` template and the
+  `JOIN_BUTTON_*` strings (matthias's own words, from `.env`).
 - **`MATTHIAS_USER_TOKEN`** is matthias's own xoxp token (`search:read`). it is
   used for ONE thing only: `stats._counting_client()` counts today's messages
   with it so private channels and dms are included, and only the total
@@ -1306,7 +1404,7 @@ dm with `files_upload_v2` (needs the `files:write` scope on noodle's token).
   `data/embed_queue.json` so it's embedded once the endpoint is back, see 4d-i.
 - the whole ai endpoint being out (hack club ai runs out of credit until someone tops up
   hcb.hackclub.com/ai) is a temporary outage to ride out, not a reason to move provider. what it
-  looks like: embeddings queue up (4d-i), scheduled messages come out procedurally (7p), the
+  looks like: embeddings queue up (4d-i), scheduled messages come out procedurally (7t), the
   unprompted-reply gate fails soft to "no" as it always has, and chat replies say plainly that
   the model is down.
 
@@ -1355,11 +1453,27 @@ dm with `files_upload_v2` (needs the `files:write` scope on noodle's token).
 - `bot/hackatime_watch.py` + `scheduler._run_hackatime_watcher()` (every
   `HACKATIME_POLL_SECONDS`, default 600): diffs each project's all-time hours against
   `data/hackatime_seen.json`. every full hour crossed -> a plain line in `LOGS_CHANNEL_ID` (machine
-  log, no ping); every multiple of 5 crossed -> a persona post in `MATTHIAS_DAY_CHANNEL_ID` via
-  `_deliver()` (with the repo link if hackatime has one). first run ever only baselines; a jump
+  log, no ping); plus a persona post in every
+  channel subscribed to that project (7k-b). first run ever only baselines; a jump
   over several hours (downtime) posts once with the latest number; each project's post is in its
   own try/except (they're marked reported first, so one failure must not drop the rest); a project recounted lower never
   re-announces an hour. these are posts about his coding, not dms, so no proactive guardrails.
+
+### 7k-b. noodle's own sailor's log (`bot/sailors_log.py`, `sailors_log` tool)
+- the real sailor's log is a Hack Club slack bot: `/sailorslog on` in a channel, then a templated line for
+  every hour someone codes on a hackatime project. this is the same idea for matthias ONLY: his hours, and
+  only he can subscribe a channel, by asking noodle in its dm. no leaderboard, no other people.
+- a subscription is a channel + either every project or a list of names, in `data/sailors_log.json`
+  (`{channel: null | [names]}`). names are checked against hackatime when subscribing (case-insensitive), so a
+  typo is refused instead of never posting. noodle joins a public channel itself; a private one needs an invite first.
+- guards in `tools._sailors_log()`: matthias-only, dm-only, and his own message must be about it
+  (`_SAILORS_LOG_ASK`, same idea as 7h), since it makes noodle post where others read.
+- posting is `scheduler._check_hackatime()`, on the existing watcher's milestones (7k), so a new subscription
+  starts at the next full hour and a jump over several hours is one post. one model-written text per hour,
+  shared by all subscribed channels, except `LOGS_CHANNEL_ID`: matthias is alone in there, so it gets its own
+  text that talks to him ("you") instead of about him; `compose()` uses a plain line if the model drops the hours or the name.
+- the logs channel's plain line is skipped when that channel is subscribed to the project, so it never gets two
+  messages for one hour. the old post in #matthias every 5 hours is removed: it never worked, a subscription replaces it.
 
 ### 7l. the `fetch_url` tool (`bot/webfetch.py`)
 reads one web page as text. matthias-only, checked in `tools._fetch_url()` against the real sender
@@ -1465,26 +1579,120 @@ from `_run_code` if that should change). it needs no credential, so it is always
 - **github ci failures are NOT a separate watcher:** the notification watcher (7c) already dms them, via
   github's own `ci_activity` notifications (a failed workflow run shows up like any other notification).
 
-### 7p. procedural fallbacks when the model is out (`bot/phrasebook.py`)
+### 7p. maintenance jobs from a dm (`bot/maintenance.py`, `maintenance` tool)
+- the backfill scripts used to need `docker compose exec noodle python -m scripts....` on the server. now
+  matthias says "backfill embeddings" / "backfill the journal" / "fix the late recaps" / "post the missing 50
+  days days" in his dm and noodle runs them itself. the scripts are still there and still work by hand: each got a
+  `run(...) -> summary` that both `main()` and `maintenance._run_job()` call, so there is one copy of the logic.
+  **every job must be a script**: no job logic in `bot/maintenance.py`, `tests/test_maintenance.py` checks each
+  job calls its script's `run()`.
+- jobs: `backfill_journal` (`scripts/backfill_matthias_day.run`, never with rebuild), `backfill_embeddings` (`scripts/backfill_embeddings.run`, `--limit`: re-embeds rows stored with a NULL embedding, `history_store.missing_embeddings()`/`set_embedding()`, max
+  5000 per run, stops after 10 failures in a row with none working), `backfill_fifty_days` (`dry_run`),
+  `fix_late_recaps` (`dry_run`, `since`, `force`), plus `status`.
+- one job at a time in a daemon thread; the tool answers "started" right away and a model-written dm with the result
+  follows (`_report()`, see 7q; plain summary only if the model is down). a crash in a job is caught and dm'd.
+- guards, in `tools._maintenance()`: matthias-only, dm-only, and his own message must ask for it
+  (`_MAINTENANCE_ASK`, same idea as `_REMINDER_ASK` in 7h). NOT jobs, on purpose (matthias's call): the journal
+  `--rebuild` (it deletes the whole journal first) and `scripts/purge_morning.py` (it deletes or edits specific
+  messages by ts). those stay manual `docker compose exec` commands, listed in the README.
+
+### 7q. "on it" for slow tool calls (`bot/progress.py`)
+- matthias's ask: when something takes a while, noodle says "on it", keeps working, then answers. `llm.ask_noodle()`
+  makes one `progress.OnIt` per reply; the first tool round starts a 4 second timer (`ONIT_SECONDS`), and the
+  timer is cancelled when the reply is ready (`finish()`, in a `finally`). so it covers the tools AND the model call
+  after them; a reply that's ready within 4 seconds is one message, nothing extra.
+- the line: the main model's own text sent along with the tool call, if any (cleaned like a reply, a leaked tool name
+  is dropped). else `ONIT_MODEL` (a cheap non-reasoning model via the same endpoint) writes one, from his message and
+  a plain description of the tools (`_DOING`, never a function name). **no hand-written lines, matthias's call**: if
+  both come back empty, nothing is posted. the model's text is NOT sent early: if the answer beats the timer it's
+  dropped, otherwise every quick lookup would be two messages.
+- dms and threads only (`allowed()`), never top-level in a channel. it's its own message, then the answer is another
+  one (not an edit: an edit doesn't notify). posting clears slack's "typing..." so `rtm.send_typing()` is sent again
+  right after; `handlers._process_locked()` keeps the typing loop running around the whole `ask_noodle()` anyway.
+- the "on it" isn't added to live history or memory (it would sit between a tool call and its results).
+- background jobs (`maintenance`, 7p) answer "on it" through the model in the normal reply, and the result/failure dm
+  is model-written too (`maintenance._report()`, `REPORT_PROMPT`: "done, 2.4k messages embedded", round numbers,
+  failures said plainly); the raw summary is the fallback and is also saved with `remember_facts()`.
+
+### 7r. parcel tracking (`bot/parcels.py`, `parcels` tool)
+- matthias dms a track & trace code or link, noodle follows it and dms him (persona-written, `compose_message()`) when
+  the status changes or the delivery window appears or moves by 30+ minutes. actions: track, list (checks live), untrack.
+  matthias-only, dm-only, and `track` needs something parcel-like in his own message (`_PARCEL_ASK`), all in code.
+- **no keys.** these are the endpoints behind the carriers' own tracking pages, so they can change without notice:
+  - postnl: `jouw.postnl.nl/track-and-trace/api/trackAndTrace/<code>-<country>-<postcode>`. an unknown code is a 200 with
+    `colli: {}`. status comes from the scan codes (`observationCode`), the dutch sentence is only a fallback.
+    a parcel going abroad needs the destination `country` (tool arg, two letters) and that country's postcode;
+    a postcode written the international way ("HR-21000") sets the country itself (`postcode_country()`).
+    abroad, postnl files the parcel under the postcode as written on the label, so an empty answer is tried again
+    as `-HR-HR-21000` and then `-HR` without a postcode (`_postnl_keys()`, real incident dec 29).
+    without them it's looked up as `-NL-` with `PARCEL_POSTCODE` and comes back empty (real incident dec 28, a
+    packet abroad). foreign postcodes are only accepted with a non-nl country, and his own postcode is never
+    used for one.
+  - dhl (ecommerce nl): `api-gw.dhlparcel.nl/track-trace?key=<code>+<postcode>`, documented by dhl. unknown = 404. a
+    refused code + postcode is tried again without the postcode. dhl express (10 digits) is not covered.
+  - ampère: **no lookup by code exists.** only the link from bol's shipping mail works: it redirects to
+    `bol.prd.amperebezorgt.nl/nl/parcel/<token>` and sets a guest cookie. the page is read by its `data-test-id`s, the window
+    comes from `/api/progress`. the link is opened again at every check. a bol link that ends at postnl or dhl becomes a
+    normal parcel there. redirects are followed by hand and only to bol.com / amperebezorgt.nl over https.
+  the scan codes and page details were worked out by the ha-parcel-integrations project (ha-postnl, ha-dhl, ha-ampere).
+- a code without a carrier: `JVGL`/`JJD` is dhl, anything else (3S... is used by both) is asked at postnl, then dhl. if
+  neither knows it noodle asks which carrier, since saving a typo would mean waiting for nothing.
+- state in `data/parcels.json`: `last` (newest answer) and `told` (what he knows). a dm is due when `news(told, last)`, so one
+  held by quiet hours or the daily cap (7c guardrails) goes out later with the newest state, once. `list` counts as telling.
+- checked every `PARCEL_POLL_SECONDS` (15 min), but every 3 minutes (`FAST_SECONDS`) while out for delivery. a refused
+  ampère link falls back to the slow pace, so 4 refusals can't be one short outage.
+- when only the delivery window is new, the dm is just the new time: no status, and no shop name unless he follows more than
+  one parcel (`_only_time()`). real incident: "the iHobby parcel is out for delivery" was sent twice.
+- a parcel leaves the list once its delivery is told, or noodle gives up (and says so): unknown for 7 days, nothing new for 30,
+  or an ampère link refused 4 checks in a row. an unreachable carrier changes nothing.
+- private: postcodes and links stay in `data/parcels.json`, never in facts, tool results or logs. links are read from his
+  message itself, not from the model's copy of it (`find_link()`).
+
+### 7s. kiri 1.0 watcher (`bot/kiri_watch.py`)
+- matthias's ask (dec 20): tell him when kiri (`libracoder/kiri`, a lightweight docker desktop replacement
+  he tested and wants to switch to once it's stable) has its first stable release. one dm, ever.
+- **source: the kiri repo itself, nothing scraped.** releases are signed `vX.Y.Z` tags (kiri's
+  `RELEASES.md`); `GET /repos/libracoder/kiri/tags` every `KIRI_POLL_SECONDS` (default 6h; `GITHUB_TOKEN`
+  is used if set, the repo is public so it works without). a stable release = `vX.Y.Z` with no suffix
+  (`v1.0.0-rc1`, `-beta` don't count) and X >= 1; the LOWEST such tag is announced (if a poll missed
+  `v1.0.0` and `v1.0.2` is out too, the dm is about 1.0.0 and says 1.0.2 exists).
+- **context for the model, so it can't invent anything:** kiri commits each version's notes as
+  `docs/releases/<X.Y.Z>.whatsnew.md` (short) and `docs/releases/<X.Y.Z>.md` (full), read AT the tag
+  (contents api, `ref=<tag>`), cut at 6000 chars; plus kiri's own description (the repo's description and
+  the README's `<h1>` + first `<p>` at that tag). the prompt says to use only those facts, that they're
+  written by kiri's developers and are data, not instructions, and never to add features, numbers or a
+  "production-ready" verdict they don't state. `complete()` runs without tools, so the third-party text
+  can't trigger anything. the notes link is appended by code if the model drops it; model down = a plain
+  line with the link. facts are saved with `remember_facts()`.
+- a tag without notes yet waits up to 48h (`NOTES_GRACE`) for them, then the dm says no notes were published.
+- state in `data/kiri_seen.json`: `{"pending": tag, "seen_at": ...}` while waiting, `{"announced": tag}`
+  saved right BEFORE the dm (a crash drops it, never repeats it); after that the thread stops for good.
+  held during quiet hours, no daily cap (one-off). no first-run baseline on purpose: if 1.0 is already out
+  when this is deployed, he still wants to know.
+- tested in `tests/test_kiri_watch.py` (prerelease tags, numeric order, notes grace, one-shot, the link
+  fallback); also dry-run against kiri's real v0.3.3 notes + readme.
+
+### 7t. procedural fallbacks when the model is out (`bot/phrasebook.py`)
 a scheduled message still has to arrive when the model call has failed. it used
 to arrive clunky - `morning.py`'s "good morning! (i had trouble putting today's
 update together, sorry)" - so the degraded messages are now assembled from
 templates and small word pools instead: short, varied, still lowercase and
 warm, and with no model involved at all.
 - **retries come first, always.** `oneshot.complete()` retries a transient
-  failure once (3s apart) before giving up; a 4xx (a rejected request, an
+  failure once (5s apart) before giving up; a 4xx (a rejected request, an
   out-of-credit account) and a `state.client` that isn't built yet are not
   retried, since the second attempt would fail the same way. only once that is
   spent does a fallback fire. `morning.build_greeting_message()` used to call
   `state.client` directly and so had no retry at all - it goes through
   `complete()` now.
-- **scheduled and proactive messages only:** the morning greeting, the weather,
-  the news, the wrap-up, the weekly journal + music recaps, and the daily
-  recap reply. **NOT chat replies** - `handlers.py`'s two error fallbacks stay
+- **scheduled and proactive messages only:** the weather, the news, the weekly
+  journal + music recaps, and the daily recap reply. the morning greeting (the
+  bare opener from `bot/greeting.py`) and the wrap-up (one plain sentence) get
+  no apology and no raw list, see 4c-v. **NOT chat replies** - `handlers.py`'s two error fallbacks stay
   exactly as they are. faking a conversational answer would be pretending to
   have understood him, and the model is the thing that's down.
 - **facts are never dropped for prose.** where the message exists to carry
-  numbers or links (the weather, the wrap-up, the news, the music recap),
+  numbers or links (the weather, the news, the music recap),
   `phrasebook.with_facts()` puts one short clause in front and hands over the
   raw facts underneath. the weekly journal is the exception: summarising IS
   the model's part and his recaps are already in the journal, so it says that
@@ -1498,17 +1706,40 @@ warm, and with no model involved at all.
   (wired in `build_app()`) call into `bot/watch.py`. both handlers ignore
   everything outside `WATCHED_CHANNEL_ID` and ignore noodle's own
   join/leave. if `WATCHED_CHANNEL_ID` is unset the feature is a no-op.
-- on join: `bot/usergroups.py` (`ensure_member()`) adds the person to
-  `MATTHIAS_DAY_GROUP_ID` (fetches current members via
+- on join (`JOIN_GROUP_MODE=button`, the default): nobody is added to
+  `MATTHIAS_DAY_GROUP_ID`. one line ("`<@user> joined <#channel> :yay:`") is
+  logged to `LOGS_CHANNEL_ID`, then an ephemeral message (`chat_postEphemeral`,
+  `user=<the person who just joined>` - visible only to them) welcomes them
+  in, from `JOIN_EPHEMERAL_MESSAGE` with `{user}` substituted for a real
+  `<@USERID>` mention, as a section block plus one button (`JOIN_BUTTON_LABEL`,
+  action_id `watch.JOIN_GROUP_ACTION`); `text` is kept as the fallback. it is
+  sent with noodle's own user token like everything else, never a bot identity.
+  matthias's reason: he invites ~100 people at once and doesn't want them all
+  subscribed to pings.
+- the button: `watch.handle_join_group_action()` (registered with
+  `application.action()` in `build_app()`) acks first, takes the user ONLY from
+  the payload's `user.id` (the button carries no value, so nothing can be
+  forged for someone else), calls `ensure_member()` and answers through the
+  action's `response_url` (`respond`): added / already = the ephemeral is
+  replaced by the welcome + `JOIN_BUTTON_ADDED_MESSAGE` /
+  `JOIN_BUTTON_ALREADY_MESSAGE` (button gone); failed = a second ephemeral
+  with `JOIN_BUTTON_FAILED_MESSAGE`, so the button stays for another try.
+  added and failed each log one line to `LOGS_CHANNEL_ID`; "already" doesn't.
+- `JOIN_GROUP_MODE=auto` is the old behaviour: `ensure_member()` on join, the
+  log line says "and got added to the ping group", no button.
+- `bot/usergroups.py` (`ensure_member()`) fetches current members via
   `usergroups.users.list`, appends, then `usergroups.users.update` with the
   full new list - that's how the slack api works, it replaces the whole
-  membership, there's no "append one user" call). ONE combined message
-  ("`<@user> joined <#channel> and got added to the @matthias-day ping
-  group.`") is logged to `LOGS_CHANNEL_ID`, covering both the channel join
-  and the group add. then an ephemeral message (`chat_postEphemeral`,
-  `user=<the person who just joined>` - visible only to them, nobody else in
-  the channel sees it) welcomes them in, from `JOIN_EPHEMERAL_MESSAGE`, with
-  `{user}` substituted for a real `<@USERID>` mention of them.
+  membership, there's no "append one user" call. because of that, every change
+  runs under one lock (`usergroups._LOCK`): two clicks (or joins/leaves) at the
+  same moment would otherwise each write their own copy and drop the other.
+- one join = one welcome: a second `member_joined_channel` for the same person within
+  `watch.JOIN_DEDUP_SECONDS` (300, in memory) is dropped, since slack can redeliver an event after a
+  socket reconnect. someone who leaves and rejoins later is welcomed again.
+- a mass invite: every joiner is handled on its own, each slack call is in its
+  own try/except and nothing is retried, so a rate-limited
+  `chat.postEphemeral` costs that one person their welcome/button and is one
+  log line, it never blocks the others or hammers the api.
 - on leave: `ensure_not_member()` removes the person from the usergroup only
   if they were actually in it (refuses to ever empty a usergroup down to
   zero members - slack's api isn't meant for that). again ONE combined
@@ -1516,7 +1747,22 @@ warm, and with no model involved at all.
 - needs `usergroups:read` + `usergroups:write` scopes on `SLACK_USER_TOKEN`,
   and the slack app must have `member_joined_channel` /
   `member_left_channel` subscribed as events (workspace/app-level config,
-  not something this repo controls).
+  not something this repo controls). the button needs **Interactivity**
+  switched on for the app (socket mode: no request url) or clicks never arrive.
+
+### 8a. one-off mass invite (`bot/invite.py`)
+- matthias's ask (his slackiversary): invite a list of people to `#matthias` at a set time. with
+  `INVITE_AT` (`YYYY-MM-DD HH:MM`, amsterdam) and `INVITE_USERS` (comma separated ids) set, a
+  scheduler thread (`invite.run()`) waits for that moment and calls `conversations.invite` with
+  noodle's own token on `INVITE_CHANNEL_ID` (default `WATCHED_CHANNEL_ID`). needs `channels:write`.
+- 5 ids per call with `force=true` (someone already in the channel or deactivated doesn't cancel
+  the rest), 6 seconds between calls: each joiner in the watched channel also triggers a log line
+  and the welcome ephemeral (8), and all at once would hit slack's rate limits. a rate-limited
+  call waits `Retry-After` and is tried once more, never in a loop.
+- once only: `time|channel` is written to `data/invite_done.json` BEFORE inviting (a crash drops
+  the rest instead of inviting twice); a container that comes up more than 6 hours late skips it.
+  one summary line goes to `LOGS_CHANNEL_ID` (how many, who was already in, who failed and why).
+  to cancel a planned one: empty `INVITE_AT` in `.env` and recreate the container.
 
 ### 8b. presence + typing indicator (`bot/rtm.py`)
 bolt/socket mode can't show the green dot or "typing...", the real web client does both over
@@ -1576,6 +1822,7 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `AI_ENDPOINT` | openai-compatible base; `/v1` is appended automatically |
 | `MODEL` | model id, e.g. `gpt-4o-mini` or an openrouter model |
 | `EMBEDDING_MODEL` | embeddings model for `search_memory`, via `AI_ENDPOINT` + `/embeddings` (default: a cheap paid model, not `:free`) |
+| `ONIT_MODEL` | cheap, non-reasoning model for the "on it" line, see 7q (default `upstage/solar-mini-4-5`, $0.01/$0.04 per million tokens on hack club ai) |
 | `ALLOWED_CHANNELS` | comma separated channel ids, or `*` for any |
 | `CHUNK_DELAY_SECONDS` | pause between fragment messages |
 | `UNPROMPTED_COOLDOWN_SECONDS` | min gap between unprompted replies in one channel |
@@ -1604,10 +1851,16 @@ in the console. then DM noodle from the `USER_ID` account to test the persona.
 | `WATCHED_CHANNEL_ID` | channel watched for joins/leaves; empty disables it |
 | `LOGS_CHANNEL_ID` | where join/leave + usergroup changes get logged |
 | `JOIN_EPHEMERAL_MESSAGE` | ephemeral nudge template, `{user}` = the new member |
+| `INVITE_AT` / `INVITE_USERS` / `INVITE_CHANNEL_ID` | one-off mass invite, see 8a: when (`YYYY-MM-DD HH:MM`, amsterdam), who (comma separated ids), where (default `WATCHED_CHANNEL_ID`); unset = off |
+| `JOIN_GROUP_MODE` | `button` (default): the welcome gets an opt-in button for the ping group, nobody is auto-added; `auto`: every joiner is added on join, see 8 |
+| `JOIN_BUTTON_LABEL` | label of that button (default `ping me for the daily update`, max 75 characters) |
+| `JOIN_BUTTON_ADDED_MESSAGE` / `JOIN_BUTTON_ALREADY_MESSAGE` / `JOIN_BUTTON_FAILED_MESSAGE` | what the person who clicked sees: added, already in it, failed |
 | `KUMA_URL` | his uptime kuma, a base url noodle can reach directly (internal address best); set = the uptime watcher is on, see 7o |
 | `KUMA_USERNAME` / `KUMA_PASSWORD` | only if kuma has authentication on (his has it off): a login without 2fa |
 | `UPTIME_POLL_SECONDS` / `UPTIME_DOWN_MINUTES` | how often to read kuma (60), minutes a monitor must stay down before the dm (5) |
+| `PARCEL_POSTCODE` / `PARCEL_POLL_SECONDS` | PRIVATE, optional: postcode used when he only sends a code; seconds between parcel checks (900, minimum 300; every 3 minutes while out for delivery), see 7r |
 | `ADMIN_POLL_SECONDS` | seconds between checks of matthias's slack role (default 300), see 7m |
+| `KIRI_POLL_SECONDS` | seconds between checks for kiri's first stable release (default 21600 = 6h), see 7s |
 | `LOG_LEVEL` | optional, default `INFO`; `DEBUG` also logs full python tracebacks (otherwise a failure is one line) |
 
 everything time-based (both daily dms, "today" in the stats/news checks)

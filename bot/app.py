@@ -6,7 +6,7 @@ from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
 import config
-from bot import state
+from bot import mute, state
 from bot.channels import ensure_joined
 from bot.embed_queue import start_worker as start_embed_queue
 from bot.handlers import handle_message
@@ -18,7 +18,12 @@ from bot.scheduler import start_daily_scheduler
 from bot.reminders import init_table as init_reminders_table
 from bot.rtm import start as start_rtm
 from bot.socket_guard import drop_half_messages
-from bot.watch import handle_member_joined_channel, handle_member_left_channel
+from bot.watch import (
+    JOIN_GROUP_ACTION,
+    handle_join_group_action,
+    handle_member_joined_channel,
+    handle_member_left_channel,
+)
 
 logger = logging.getLogger("noodle")
 
@@ -37,6 +42,7 @@ def build_app() -> App:
     state.app = application
     state.client = client
     state.SYSTEM_PROMPT = load_prompt()
+    state.MUTED = mute.load()
 
     # restore persisted dm history (dms only, for now) so conversations
     # survive a restart
@@ -53,9 +59,11 @@ def build_app() -> App:
     # wire the message event handler
     application.event("message")(handle_message)
 
-    # channel join/leave analytics + automations (add/remove @matthias-day)
+    # channel join/leave analytics + automations (@matthias-day opt-in button / removal)
     application.event("member_joined_channel")(handle_member_joined_channel)
     application.event("member_left_channel")(handle_member_left_channel)
+    # the opt-in button on the join ephemeral (needs Interactivity on in the slack app settings)
+    application.action(JOIN_GROUP_ACTION)(handle_join_group_action)
 
     # join the channels noodle is configured to work in (silently - sends nothing)
     threading.Thread(target=ensure_joined, daemon=True).start()

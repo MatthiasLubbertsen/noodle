@@ -59,41 +59,148 @@ def messages_sent_today(user_id: str) -> int:
     return messages_sent_on(user_id, _today_str())
 
 
-AVERAGE_WINDOW_DAYS = 14
+BREAKDOWN_PAGE = 100
+BREAKDOWN_MAX_PAGES = 10
 
 
-def _load_counts() -> dict[str, int]:
+def channel_breakdown(user_id: str, day: str | None = None) -> dict | None:
+    """how many messages `user_id` sent per channel on `day` (YYYY-MM-DD, default today).
+
+    searched as NOODLE'S OWN account, never with MATTHIAS_USER_TOKEN (that token only ever
+    reads a total, see _counting_client): so this covers what noodle can see (public
+    channels, its own dm with him). only each match's channel is read, never its text.
+
+    returns {"channels": [(label, count), ...] most first, "seen": n, "complete": bool},
+    or None if the search failed. real incident (dec 23): "which channel did i send the
+    most messages in today?" had no tool for it, so the model tried the 5-result search
+    tool, invented a `limit:1000` modifier (0 matches) and said search was "acting up"."""
+    day = day or _today_str()
+    query = f"from:<@{user_id}> on:{day}"
+    counts: dict[str, int] = {}
+    seen = 0
+    complete = False
     try:
-        return {k: int(v) for k, v in json.loads(config.MESSAGE_COUNTS_PATH.read_text()).items()}
+        for page in range(1, BREAKDOWN_MAX_PAGES + 1):
+            resp = state.app.client.search_messages(
+                query=query, count=BREAKDOWN_PAGE, page=page, sort="timestamp",
+            )
+            if not resp.get("ok"):
+                logger.warning("channel breakdown search failed: %s", resp.get("error"))
+                return None
+            messages = resp.get("messages") or {}
+            matches = messages.get("matches") or []
+            for m in matches:
+                label = _channel_label(m.get("channel"))
+                counts[label] = counts.get(label, 0) + 1
+            seen += len(matches)
+            pages = ((messages.get("paging") or {}).get("pages")) or 1
+            if not matches or page >= pages:
+                complete = True
+                break
+    except Exception:  # noqa: BLE001
+        logger.exception("channel breakdown search failed")
+        return None
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {"channels": ranked, "seen": seen, "complete": complete}
+
+
+def _channel_label(channel) -> str:
+    """a slack channel mention for a search match's channel, or a plain word for dms."""
+    if not isinstance(channel, dict):
+        return f"<#{channel}>" if channel else "somewhere unknown"
+    if channel.get("is_im") or channel.get("is_mpim"):
+        return "dms"
+    cid, name = channel.get("id"), channel.get("name")
+    if cid and name:
+        return f"<#{cid}|{name}>"
+    return f"<#{cid}>" if cid else "somewhere unknown"
+
+
+def _load_average_state() -> dict:
+    try:
+        data = json.loads(config.MESSAGE_AVERAGE_PATH.read_text())
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
+def _save_average_state(data: dict) -> None:
+    try:
+        config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+        config.MESSAGE_AVERAGE_PATH.write_text(json.dumps(data))
+    except OSError:
+        logger.exception("could not save the message average")
+
+
+def _first_message_day(user_id: str) -> str | None:
+    """the amsterdam day of his oldest message slack search can find (YYYY-MM-DD), or None.
+    reads only that one match's timestamp, never its text."""
+    try:
+        resp = _counting_client().search_messages(
+            query=f"from:<@{user_id}>", count=1, sort="timestamp", sort_dir="asc",
+        )
+        if not resp.get("ok"):
+            logger.warning("first-message search failed: %s", resp.get("error"))
+            return None
+        matches = (resp.get("messages") or {}).get("matches") or []
+        if not matches or not matches[0].get("ts"):
+            return None
+        ts = float(matches[0]["ts"])
+        return datetime.datetime.fromtimestamp(ts, AMSTERDAM_TZ).date().isoformat()
+    except Exception:  # noqa: BLE001
+        logger.exception("first-message search failed")
+        return None
+
+
+def _total_before(user_id: str, day: str) -> int:
+    """all his messages ever sent before `day` (YYYY-MM-DD), -1 if the search failed."""
+    try:
+        resp = _counting_client().search_messages(query=f"from:<@{user_id}> before:{day}", count=1)
+        if not resp.get("ok"):
+            logger.warning("all-time count search failed: %s", resp.get("error"))
+            return -1
+        total = (resp.get("messages") or {}).get("total")
+        return int(total) if total is not None else -1
+    except Exception:  # noqa: BLE001
+        logger.exception("all-time count search failed")
+        return -1
+
+
 def average_per_day(user_id: str, day: datetime.date | None = None) -> float | None:
-    """his average slack messages per day over the AVERAGE_WINDOW_DAYS full days before
-    `day` (default today; `day` itself is excluded, it may not be finished). finished days
-    never change, so each is counted once and kept in data/message_counts.json; only
-    missing days cost a search (the first call fills the window, after that it is one
-    search a day). None if there's nothing to average."""
+    """his average slack messages per day over ALL TIME: every message before `day`
+    (default today; `day` itself is excluded, it may not be finished) divided by the days
+    from his first message up to the day before. two searches: the first day is looked up
+    once and kept, the all-time total once per day (both in data/message_average.json).
+    days without a single message count too. None if there's nothing to average."""
     today = day or datetime.datetime.now(AMSTERDAM_TZ).date()
-    window = [(today - datetime.timedelta(days=i)).isoformat() for i in range(1, AVERAGE_WINDOW_DAYS + 1)]
-    counts = _load_counts()
+    key = today.isoformat()
+    state_ = _load_average_state()
     changed = False
-    for day in window:
-        if day not in counts:
-            n = messages_sent_on(user_id, day)
-            if n >= 0:
-                counts[day] = n
-                changed = True
+    first = state_.get("first_day")
+    if not first:
+        first = _first_message_day(user_id)
+        if first:
+            state_["first_day"] = first
+            changed = True
+    totals = state_.get("totals") or {}
+    total = totals.get(key)
+    if total is None:
+        n = _total_before(user_id, key)
+        if n >= 0:
+            total = n
+            # a recap's day and today can both be asked for, keep a few
+            totals = {d: totals[d] for d in sorted(totals)[-6:]}
+            totals[key] = n
+            state_["totals"] = totals
+            changed = True
     if changed:
-        try:
-            config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-            keep = {d: counts[d] for d in sorted(counts)[-60:]}
-            config.MESSAGE_COUNTS_PATH.write_text(json.dumps(keep))
-        except OSError:
-            logger.exception("could not save message counts")
-    values = [counts[d] for d in window if d in counts]
-    return sum(values) / len(values) if values else None
+        _save_average_state(state_)
+    if not first or total is None:
+        return None
+    days = (today - datetime.date.fromisoformat(first)).days
+    if days < 1:
+        return None
+    return total / days
 
 
 def average_fact(user_id: str, day: datetime.date | None = None) -> str | None:
@@ -101,7 +208,7 @@ def average_fact(user_id: str, day: datetime.date | None = None) -> str | None:
     avg = average_per_day(user_id, day)
     if avg is None:
         return None
-    return f"his usual average is about {avg:.0f} slack messages a day (last {AVERAGE_WINDOW_DAYS} days)"
+    return f"his usual average is about {avg:.0f} slack messages a day (all time)"
 
 
 def build_daily_summary(user_id: str, ts: str | None = None) -> str:

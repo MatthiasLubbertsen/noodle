@@ -119,17 +119,12 @@ class Phrasebook(unittest.TestCase):
         with mock.patch("bot.oneshot._call_chat", side_effect=AssertionError("called the model")):
             phrasebook.note()
             phrasebook.with_facts("the weather", "12c, rain")
-            phrasebook.greeting("good morning!")
 
     def test_facts_survive_intact(self):
         facts = "- slack messages sent today: 95\n- tracks played today: 41"
         for line in self.lines(lambda: phrasebook.with_facts("today by the numbers", facts)):
             self.assertIn(facts, line)
             self.assertLess(len(line.split("\n")[0]), 80, line)  # the prose stays one short line
-
-    def test_a_greeting_still_greets(self):
-        for line in self.lines(lambda: phrasebook.greeting("and we're back, matthias")):
-            self.assertTrue(line.startswith("and we're back, matthias - "), line)
 
 
 class ScheduledFallbacks(unittest.TestCase):
@@ -149,9 +144,7 @@ class ScheduledFallbacks(unittest.TestCase):
                 mock.patch.object(morning, "today_nl", return_value=None), \
                 mock.patch.object(greeting, "fetch", return_value="rise and shine, matthias"):
             text = morning.build_greeting_message()
-        self.assertTrue(text.startswith("rise and shine, matthias"), text)
-        self.assertNotIn("trouble putting today's update together", text)
-        self.assertLessEqual(len(text), 110, text)
+        self.assertEqual(text, "rise and shine, matthias")  # no apology, no aside
 
     def test_the_weather_still_carries_the_forecast(self):
         with mock.patch.object(morning, "morning_weather_facts", return_value="home: 7c, rain"), \
@@ -168,13 +161,12 @@ class ScheduledFallbacks(unittest.TestCase):
 
     def test_the_wrapup_still_carries_the_numbers(self):
         with mock.patch.object(wrapup, "messages_sent_today", return_value=95), \
-                mock.patch.object(wrapup, "average_fact", return_value=""), \
+                mock.patch.object(wrapup, "average_per_day", return_value=None), \
                 mock.patch.object(wrapup.github, "configured", return_value=False), \
                 mock.patch.object(wrapup.lastfm, "scrobbles_today", return_value=41), \
                 mock.patch.object(wrapup, "remember_facts"):
             text = wrapup.build_wrapup_message()
-        self.assertIn("slack messages sent today: 95", text)
-        self.assertIn("tracks played today: 41", text)
+        self.assertEqual(text, "day's done: 95 slack messages today and 41 tracks played.")
 
     def test_the_weekly_journal_says_the_recaps_are_safe(self):
         entries = [

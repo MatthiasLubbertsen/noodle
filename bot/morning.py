@@ -49,15 +49,16 @@ def opener(now: datetime.datetime | None = None) -> str:
 def build_greeting_message() -> str:
     """good morning + today's silly/named day, if any. ONE tiny message - no news."""
     holidays = fun_holidays_today()
-    facts = (
-        "silly/named days today: " + "; ".join(holidays)
-        if holidays
-        else "no silly/named days today"
-    )
     dutch_holiday = today_nl()
-    facts += "\ndutch holiday today: " + (dutch_holiday or "none")
     now = datetime.datetime.now(AMSTERDAM_TZ)
     line = opener(now)
+    if not holidays and not dutch_holiday:
+        # nothing to say about the day, so don't ask the model at all: the opener is the whole
+        # greeting. real incidents: "no holidays or silly days worth mentioning today",
+        # "nothing special on the calendar"
+        return line
+    facts = "silly/named days today: " + ("; ".join(holidays) if holidays else "none")
+    facts += "\ndutch holiday today: " + (dutch_holiday or "none")
     prompt = (
         f"it's {now.strftime('%H:%M')} ({_day_part(now)}) and matthias just came online for the "
         "first time today (or it's his usual time to hear from you). write ONE short greeting "
@@ -74,15 +75,28 @@ def build_greeting_message() -> str:
         "nothing else - no news, no extra facts, keep it tiny.\n\n"
         f"facts:\n{facts}"
     )
-    text = complete(prompt, max_tokens=120)
-    if text and is_avoided(text):  # safety net: the model mentioned something he avoids anyway
+    return _plain_greeting(complete(prompt, max_tokens=120), line)
+
+
+# the model announcing that there's nothing to announce
+_NOTHING_TODAY = re.compile(
+    r"\b(?:no|nothing|not\s+any)\b[^.!?]{0,40}\b(?:holiday|silly|special|named|calendar|worth mentioning)",
+    re.IGNORECASE,
+)
+
+
+def _plain_greeting(text: str | None, line: str) -> str:
+    """the greeting, or the bare opener `line` when the model failed (no apology: during a week-long
+    model outage the dm said "(i had trouble putting today's update together, sorry)" every
+    day), mentioned something he avoids, or announced that there's nothing special today."""
+    if not text:
+        return line
+    if is_avoided(text):  # safety net: the model mentioned something he avoids anyway
         logger.warning("greeting mentioned an avoided topic, using the plain greeting")
         return line
-    if not text:
-        # the model is down and its retries are spent (bot/oneshot.py): he still gets a
-        # proper greeting, plus one short clause about why it's a bare one today
-        logger.warning("no greeting from the model, assembling one instead")
-        return phrasebook.greeting(line)
+    if _NOTHING_TODAY.search(text):
+        logger.info("greeting announced nothing special today, using the plain greeting")
+        return line
     return text
 
 
@@ -123,7 +137,9 @@ def build_weather_message() -> str | None:
         "tell matthias today's weather in your own voice: 1-3 short sentences in ONE "
         "paragraph covering the places below, with the actual temperatures and any "
         "rain. if the places are about the same, say so once instead of repeating "
-        "yourself. this goes out right after your separate good-morning message, so "
+        "yourself. name only the places exactly as they appear in the facts, never a "
+        "region, province or area (it once called them \"the randstad\", which they aren't). "
+        "this goes out right after your separate good-morning message, so "
         "do NOT greet him or say good morning - start straight with the weather. "
         "use ONLY these facts.\n\nfacts:\n" + facts,
         max_tokens=200,

@@ -1,8 +1,14 @@
 import logging
+import threading
 
 from bot import state
 
 logger = logging.getLogger("noodle")
+
+# slack only has "replace the whole member list", so a change is read-then-write. two at the
+# same moment (a mass invite, several people clicking the join button) would each write their
+# own copy and one would undo the other. one change at a time.
+_LOCK = threading.Lock()
 
 
 def get_members(group_id: str) -> list[str] | None:
@@ -37,13 +43,14 @@ def ensure_member(group_id: str, user_id: str) -> str:
 
     returns "added", "already", or "failed".
     """
-    members = get_members(group_id)
-    if members is None:
-        # usergroups.users.update replaces the whole list, so never write without the real one
-        return "failed"
-    if user_id in members:
-        return "already"
-    return "added" if _set_members(group_id, members + [user_id]) else "failed"
+    with _LOCK:
+        members = get_members(group_id)
+        if members is None:
+            # usergroups.users.update replaces the whole list, so never write without the real one
+            return "failed"
+        if user_id in members:
+            return "already"
+        return "added" if _set_members(group_id, members + [user_id]) else "failed"
 
 
 def ensure_not_member(group_id: str, user_id: str) -> str:
@@ -51,14 +58,15 @@ def ensure_not_member(group_id: str, user_id: str) -> str:
 
     returns "removed", "not_member", or "failed".
     """
-    members = get_members(group_id)
-    if members is None:
-        return "failed"
-    if user_id not in members:
-        return "not_member"
-    remaining = [m for m in members if m != user_id]
-    if not remaining:
-        # slack usergroups can't be emptied out via this api - leave it alone
-        logger.warning("refusing to remove the last member of usergroup %s", group_id)
-        return "failed"
-    return "removed" if _set_members(group_id, remaining) else "failed"
+    with _LOCK:
+        members = get_members(group_id)
+        if members is None:
+            return "failed"
+        if user_id not in members:
+            return "not_member"
+        remaining = [m for m in members if m != user_id]
+        if not remaining:
+            # slack usergroups can't be emptied out via this api - leave it alone
+            logger.warning("refusing to remove the last member of usergroup %s", group_id)
+            return "failed"
+        return "removed" if _set_members(group_id, remaining) else "failed"

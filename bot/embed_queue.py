@@ -146,6 +146,7 @@ def _apply(entry: dict) -> bool:
             created_at=row.get("created_at"),
             permalink=row.get("permalink"),
             embedding=vector,
+            tools=row.get("tools"),
         )
     else:
         history_store.store_embedding(int(entry["row_id"]), vector)

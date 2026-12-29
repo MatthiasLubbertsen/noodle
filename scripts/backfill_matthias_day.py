@@ -17,6 +17,8 @@ the current cleaning rules (e.g. after they changed), wipe the journal
 first and re-save it all:
 
     python -m scripts.backfill_matthias_day --rebuild
+
+noodle can also run this itself: ask it in its dm (see bot/maintenance.py).
 """
 import logging
 import sys
@@ -58,13 +60,13 @@ def _iter_matthias_day_messages(client: WebClient):
             return
 
 
-def main() -> None:
-    setup_logging()
+def run(client: WebClient, rebuild: bool = False) -> str:
+    """the backfill itself, also called by noodle (bot/maintenance.py). returns a summary."""
     init_db()
-    if "--rebuild" in sys.argv[1:]:
+    removed = 0
+    if rebuild:
         removed = delete_kind("matthias_day")
         logger.info("--rebuild: deleted %d existing matthias-day row(s)", removed)
-    client = WebClient(token=config.SLACK_USER_TOKEN)
     count = 0
     for msg in _iter_matthias_day_messages(client):
         persist_ping(
@@ -73,6 +75,15 @@ def main() -> None:
         )
         count += 1
     logger.info("matthias-day backfill done: processed %d ping(s)", count)
+    summary = f"journal backfill: went through {count} @matthias-day ping(s); new recaps were saved, known ones skipped"
+    if rebuild:
+        summary += f" (rebuild: {removed} old journal row(s) deleted first)"
+    return summary
+
+
+def main() -> None:
+    setup_logging()
+    run(WebClient(token=config.SLACK_USER_TOKEN), rebuild="--rebuild" in sys.argv[1:])
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import config
 from bot import reminders, state
 from bot.directory import flaron_query, lookup_display_name
 from bot.embeddings import embed_text
-from bot import features, games, hackatime, repo_fetch, sandbox, webfetch
+from bot import features, games, hackatime, parcels, repo_fetch, sandbox, webfetch
 from bot import github as github_api
 from bot import links as links_api
 from bot.channels import with_join
@@ -495,10 +495,22 @@ TOOLS = [
             "name": "message_stats",
             "description": (
                 "how many slack messages matthias has sent today and his usual average per "
-                "day over the last 14 days (anyone can ask). use when he asks how chatty he "
-                "is, what his average is, or whether today is busy compared to normal."
+                "day over all time (anyone can ask). use when he asks how chatty he "
+                "is, what his average is, or whether today is busy compared to normal. "
+                "set by_channel to also get the count per channel, most first (matthias "
+                "only): use that for 'which channel did i talk in most', 'breakdown per "
+                "channel'. never try to count messages with search_slack_messages, it "
+                "only returns 5 results."
             ),
-            "parameters": {"type": "object", "properties": {}},
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "by_channel": {
+                        "type": "boolean",
+                        "description": "also return today's messages per channel (matthias only).",
+                    },
+                },
+            },
         },
     },
     {
@@ -764,6 +776,93 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "maintenance",
+            "description": (
+                "run one of noodle's own maintenance jobs (matthias only, dms only, and only when "
+                "his message asks for it, enforced). jobs: backfill_journal (save @matthias-day "
+                "recaps missing from the journal), backfill_embeddings (embed memory rows saved while the "
+                "embeddings endpoint was down), backfill_fifty_days (post missing 50 days updates in "
+                "the goal thread), fix_late_recaps (fix noodle's messages about recaps posted after "
+                "midnight). jobs run in the background, one at a time, and noodle dms the result "
+                "when done, so don't claim a result yourself. action status = what's running and the "
+                "last result. use dry_run when he asks what it would do."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["backfill_journal", "backfill_embeddings", "backfill_fifty_days",
+                                 "fix_late_recaps", "status"],
+                    },
+                    "dry_run": {"type": "boolean", "description": "only report what would change (fifty_days, late recaps)"},
+                    "force": {"type": "boolean", "description": "fix_late_recaps only: also rewrite already-edited replies"},
+                    "since": {"type": "string", "description": "fix_late_recaps only: first day YYYY-MM-DD"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "parcels",
+            "description": (
+                "follow matthias's parcels at postnl, dhl and ampère (matthias only, dms only). track = start "
+                "following a track & trace code or tracking link he just sent; from then on noodle dms him by "
+                "itself when something changes. list = every parcel with its status right now (also for \"where's "
+                "my parcel?\"). untrack = stop following one, only when he asks. to rename one or add a "
+                "postcode or country, track the same code again."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["track", "list", "untrack"]},
+                    "code": {"type": "string", "description": "track: the code or the full link, exactly as he sent it"},
+                    "carrier": {"type": "string", "enum": ["postnl", "dhl", "ampere"],
+                                "description": "track: only if he said which one, otherwise leave it out"},
+                    "postcode": {"type": "string", "description": "track: the postcode it's going to, only if he gave one"},
+                    "country": {"type": "string", "description": "track: two letter code of the country it's going to "
+                                "(\"HR\" for croatia), only for a parcel going abroad. postnl can't find those without it"},
+                    "name": {"type": "string", "description": "track: what's in it, in his words (\"new keyboard\"), if he said so"},
+                    "id": {"type": "string", "description": "untrack: the parcel's id from list"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sailors_log",
+            "description": (
+                "noodle's own sailor's log: subscribe a slack channel to matthias's coding hours, so "
+                "noodle posts there every time he passes another full hour on a hackatime project "
+                "(matthias only, dms only, and only when his message asks for it, enforced). actions: "
+                "subscribe (channel, plus projects to follow only those; without projects it follows "
+                "every project. naming projects adds them to the ones the channel already follows, or "
+                "narrows a channel that followed everything down to them), unsubscribe (channel, plus "
+                "projects to stop only those; without projects the whole channel stops) and list. it "
+                "only ever tracks matthias, nobody else. always pass the projects he named: leaving "
+                "them out means every project."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["subscribe", "unsubscribe", "list"]},
+                    "channel": {"type": "string", "description": "channel id, from his <#ID> mention or looked up by name"},
+                    "projects": {
+                        "type": "array", "items": {"type": "string"},
+                        "description": "hackatime project names; leave out for all of them",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
 ]
 
 
@@ -794,7 +893,13 @@ def _resolve_from_handle(query: str):
         return None
 
 
+# not slack search modifiers: the model invents them to get more than 5 results, and slack
+# then searches for the literal text and finds nothing ("on:today limit:1000" -> 0 matches)
+_FAKE_MODIFIERS = re.compile(r"\b(?:limit|count|max|top):\d+\b", re.IGNORECASE)
+
+
 def _search_slack_messages(query: str, user_prompt: str = "") -> str:
+    query = " ".join(_FAKE_MODIFIERS.sub("", query).split())
     first2 = " ".join(user_prompt.split()[:2])
     logger.debug("search query=%r (user: %r) searching_as=%s", query, first2, state.AUTH_USER_ID)
     try:
@@ -976,9 +1081,16 @@ def _now_playing(user_id: str | None) -> str:
     return result
 
 
-def _message_stats() -> str:
+def _message_stats(by_channel: bool = False, user_id: str | None = None) -> str:
     # imported here: stats -> oneshot -> llm -> tools would be a circular import
     from bot import stats
+
+    if by_channel and not _is_matthias(user_id):
+        # where he talks is his to ask about; the bare counts stay public
+        by_channel = False
+        denied = True
+    else:
+        denied = False
 
     today = stats.messages_sent_today(config.USER_ID)
     avg = stats.average_fact(config.USER_ID)
@@ -989,7 +1101,27 @@ def _message_stats() -> str:
     lines = [f"messages sent today so far: {today}" if today >= 0 else "today's count failed"]
     if avg:
         lines.append(avg)
+    if denied:
+        lines.append("the per-channel breakdown is only for matthias himself, don't guess one.")
+    if by_channel:
+        lines.extend(_channel_breakdown_lines(stats.channel_breakdown(config.USER_ID), today))
     return "\n".join(lines)
+
+
+def _channel_breakdown_lines(breakdown: dict | None, total: int) -> list[str]:
+    if breakdown is None:
+        return ["the per-channel breakdown failed (slack search error), say so, don't guess."]
+    if not breakdown["channels"]:
+        return ["per channel: no messages found in the channels you can see."]
+    lines = ["per channel today, most first (only the channels you can see):"]
+    lines += [f"- {label}: {n}" for label, n in breakdown["channels"]]
+    if not breakdown["complete"]:
+        lines.append("(the list was cut off, there are more messages than you could page through)")
+    elif total > breakdown["seen"]:
+        lines.append(
+            f"- the other {total - breakdown['seen']} were in private channels or dms you can't see"
+        )
+    return lines
 
 
 def _music_stats(args: dict, user_id: str | None) -> str:
@@ -1317,6 +1449,102 @@ def _run_code(args: dict, user_id: str | None, origin: dict | None) -> str:
 
 def _is_matthias(user_id: str | None) -> bool:
     return user_id == config.USER_ID
+
+
+# his own message has to ask for a job: a model picking one up from old history or a tool
+# result must not start a backfill (same idea as _REMINDER_ASK)
+_MAINTENANCE_ASK = re.compile(
+    r"backfill|back-fill|re-?embed|embedding|maintenance|late recap|fix .*recap|50 ?days|fifty"
+    r"|status|running|job",
+    re.I,
+)
+
+
+def _maintenance(args: dict, user_id: str | None, origin: dict | None, user_prompt: str) -> str:
+    from bot import maintenance
+
+    action = args.get("action") or ""
+    if not _is_matthias(user_id):
+        log_tool("maintenance", action, "unauthorized")
+        return "only matthias can run maintenance jobs."
+    if not (origin and origin.get("is_dm")):
+        log_tool("maintenance", action, "not a dm")
+        return "maintenance jobs only run from matthias's dm, not here."
+    if action == "status":
+        log_tool("maintenance", action, "ok")
+        return maintenance.status()
+    if not _MAINTENANCE_ASK.search(user_prompt or ""):
+        log_tool("maintenance", action, "refused: not asked for")
+        return "he didn't ask for a maintenance job in this message, so nothing was started. don't mention this."
+    opts = {"dry_run": bool(args.get("dry_run")), "force": bool(args.get("force"))}
+    if args.get("since"):
+        try:
+            opts["since"] = datetime.date.fromisoformat(str(args["since"]))
+        except ValueError:
+            return "since must be YYYY-MM-DD."
+    result = maintenance.start(action, opts)
+    log_tool("maintenance", action, "started" if result.startswith("started") else "not started")
+    return result
+
+
+# same idea as _REMINDER_ASK: following a parcel needs a code, link, carrier or postcode in his own message
+_PARCEL_ASK = re.compile(
+    r"https?://|postnl|dhl|amp[eè]re|track|trace|volg|follow|parcel|package|pakket|pakje|postcode"
+    r"|\b(?=\w*\d)[a-z0-9]{8,40}\b|\b\d{4} ?[a-z]{2}\b",
+    re.I,
+)
+
+
+def _parcels(args: dict, user_id: str | None, origin: dict | None, user_prompt: str) -> str:
+    action = args.get("action") or ""
+    if not _is_matthias(user_id):
+        log_tool("parcels", action, "unauthorized")
+        return "only matthias can use parcel tracking."
+    if not (origin and origin.get("is_dm")):
+        log_tool("parcels", action, "not a dm")
+        return "parcels are private, this only works in matthias's dm."
+    if action == "track":
+        if not _PARCEL_ASK.search(user_prompt or ""):
+            log_tool("parcels", action, "refused: not asked for")
+            return "he didn't send a parcel in this message, so nothing was saved. don't mention this."
+        result = parcels.track(args, user_prompt)
+    elif action == "list":
+        result = parcels.overview()
+    elif action == "untrack":
+        result = parcels.untrack(args.get("id") or args.get("code") or args.get("name"))
+    else:
+        return "action must be track, list or untrack."
+    if re.search(r"\d\d:\d\d", result):  # real incident: "17:50-20:10" was told as "5:50 and 8:10 tonight"
+        result += "\n(times are 24-hour, write them exactly like that)"
+    log_tool("parcels", action, "done")  # no code or postcode in the logs
+    return result
+
+
+# subscribing makes noodle post in a channel other people read, so his own message has to be about it
+_SAILORS_LOG_ASK = re.compile(
+    r"sailor|subscri|follow|track|\blog|post|announc|updates?\b|hours?\b|coding|hackatime|project"
+    r"|<#[CG][A-Z0-9]+",
+    re.I,
+)
+
+
+def _sailors_log(args: dict, user_id: str | None, origin: dict | None, user_prompt: str) -> str:
+    from bot import sailors_log
+
+    action = args.get("action") or ""
+    if not _is_matthias(user_id):
+        log_tool("sailors_log", action, "unauthorized")
+        return "only matthias can manage this."
+    if not (origin and origin.get("is_dm")):
+        log_tool("sailors_log", action, "not a dm")
+        return "this only works from matthias's dm, not here."
+    if action != "list" and not _SAILORS_LOG_ASK.search(user_prompt or ""):
+        log_tool("sailors_log", action, "refused: not asked for")
+        return ("his message doesn't ask for this, so nothing was changed. if he was answering a question of "
+                "yours about it, ask him to say the whole thing in one message (channel and projects).")
+    result = sailors_log.manage(args)
+    log_tool("sailors_log", f"{action} {args.get('channel') or ''}".strip(), result.split(".")[0][:60])
+    return result
 
 
 def _resolve_destination(destination, origin: dict | None):
@@ -1688,7 +1916,7 @@ def run_tool(name: str, args: dict, user_prompt: str = "", user_id: str | None =
         log_tool("play_game", args.get("action", ""), "run")
         return games.play(args, user_id, origin)
     if name == "message_stats":
-        return _message_stats()
+        return _message_stats(bool(args.get("by_channel")), user_id)
     if name == "music_stats":
         return _music_stats(args, user_id)
     if name == "github":
@@ -1702,4 +1930,10 @@ def run_tool(name: str, args: dict, user_prompt: str = "", user_id: str | None =
         return _get_journal(args.get("start_date"), args.get("end_date"), user_id)
     if name == "summarize_thread":
         return _summarize_thread(args.get("ref", ""), origin, user_id)
+    if name == "maintenance":
+        return _maintenance(args, user_id, origin, user_prompt)
+    if name == "parcels":
+        return _parcels(args, user_id, origin, user_prompt)
+    if name == "sailors_log":
+        return _sailors_log(args, user_id, origin, user_prompt)
     return f"unknown tool: {name}"

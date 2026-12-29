@@ -4,11 +4,12 @@ import threading
 import time
 
 import config
-from bot import admin_watch, features, github, github_watch, hackatime, hackatime_watch, proactive, release_watch, reminders, sky, state, uptime_watch, watch
+from bot import admin_watch, features, github, github_watch, hackatime, hackatime_watch, invite, kiri_watch, parcels, proactive, release_watch, reminders, sailors_log, sky, state, uptime_watch, watch
 from bot.chunk import chunk_response
 from bot.history_store import append_message_async
 from bot.llm import _kind_for
 from bot.memory import dm_conv_key, trim_memory
+from bot.slack_text import slack_format
 from bot.morning import build_greeting_message, build_news_message, build_weather_message
 from bot.tz import AMSTERDAM_TZ
 from bot.oneshot import complete
@@ -45,7 +46,9 @@ def _next_run_at(hour: int, minute: int) -> datetime.datetime:
 
 def _deliver(channel: str, thread_ts: str | None, text: str) -> None:
     """post noodle's own message (dm, channel or thread) and remember it,
-    live and persisted, so it has the context if someone replies to it."""
+    live and persisted, so it has the context if someone replies to it. every text goes
+    through slack_format, so a hand-written fallback can't post raw markdown/html either."""
+    text = slack_format(text)
     fragments = chunk_response(text)[:8]
     for fragment in fragments:
         payload = {"channel": channel, "text": fragment}
@@ -190,19 +193,29 @@ def _run_uptime_watcher() -> None:
 
 
 def _check_hackatime() -> None:
-    """every full hour on a project: a plain line in the logs channel; every 5 hours: a
-    persona post in his own channel. these are about his public coding, not dms to him,
-    so they don't go through the proactive guardrails. new_milestones() has already marked
-    them reported, so one failing post must not stop the others."""
+    """every full hour on a project: a persona post in each channel subscribed to it
+    (bot/sailors_log.py) and a plain line in the logs channel, unless that one is subscribed
+    itself. these are about his public coding, not dms to him, so they don't go through the
+    proactive guardrails. new_milestones() has already marked them reported, so one failing
+    post must not stop the others."""
     for name, before, hours in hackatime_watch.new_milestones():
+        logger.info("hackatime milestone: %s %dh -> %dh", name, before, hours)
         try:
-            watch._log(hackatime_watch.log_line(name, before, hours))
-            mark = hackatime_watch.five_hour_mark(before, hours)
-            if mark and config.MATTHIAS_DAY_CHANNEL_ID:
-                _deliver(config.MATTHIAS_DAY_CHANNEL_ID, None, hackatime_watch.compose_milestone(name, mark))
-            logger.info("hackatime milestone: %s %dh -> %dh", name, before, hours)
+            subscribed = sailors_log.channels_for(name)
         except Exception:  # noqa: BLE001
-            logger.exception("hackatime milestone post failed for %s (%dh)", name, hours)
+            logger.exception("couldn't read the sailors log subscriptions")
+            subscribed = []
+        if config.LOGS_CHANNEL_ID not in subscribed:
+            watch._log(hackatime_watch.log_line(name, before, hours))
+        texts = {}  # one for the logs channel (only he reads it), one shared by all the others
+        for channel in subscribed:
+            to_him = channel == config.LOGS_CHANNEL_ID
+            try:
+                if to_him not in texts:
+                    texts[to_him] = sailors_log.compose(name, hours, to_him)
+                _deliver(channel, None, texts[to_him])
+            except Exception:  # noqa: BLE001
+                logger.exception("sailors log post failed for %s in %s", name, channel)
 
 
 def _run_hackatime_watcher() -> None:
@@ -246,6 +259,27 @@ def _send_release_notes() -> None:
             logger.info("release notes dm sent (%s -> %s)", change[0][:7], change[1][:7])
     except Exception:  # noqa: BLE001
         logger.exception("release notes failed")
+
+
+def _run_kiri_watcher() -> None:
+    """dm him once when kiri has its first stable 1.x release (bot/kiri_watch.py). held during quiet
+    hours (it's still waiting in the repo, nothing is lost); one-off, so no daily cap. marked as
+    announced right before the dm, so a failed dm is not retried. stops for good after that."""
+    time.sleep(30)  # let slack connect first
+    while not kiri_watch.done():
+        try:
+            release = kiri_watch.check()
+            if release:
+                while proactive.in_quiet_hours():
+                    time.sleep(60)
+                text = kiri_watch.compose_message(release)
+                kiri_watch.mark_announced(release["tag"])
+                _post_dm(text)
+                logger.info("kiri watch: %s announced", release["tag"])
+                return
+        except Exception:  # noqa: BLE001
+            logger.exception("kiri watch poll failed")
+        time.sleep(config.KIRI_POLL_SECONDS)
 
 
 # the night an aurora dm (forecast at sunset, or live) already went out: one per night
@@ -413,7 +447,11 @@ def start_daily_scheduler() -> None:
     if hackatime.configured():
         threading.Thread(target=_run_hackatime_watcher, daemon=True).start()
     threading.Thread(target=_run_admin_watcher, daemon=True).start()
+    threading.Thread(target=parcels.run_forever, daemon=True).start()
+    # one-off timed mass invite (INVITE_AT + INVITE_USERS), a no-op when unset
+    threading.Thread(target=invite.run, daemon=True).start()
     threading.Thread(target=_send_release_notes, daemon=True).start()
+    threading.Thread(target=_run_kiri_watcher, daemon=True).start()
     threading.Thread(target=_run_reminder_poller, daemon=True).start()
     threading.Thread(target=_run_sky_tonight, daemon=True).start()
     threading.Thread(target=_run_aurora_watch, daemon=True).start()

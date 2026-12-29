@@ -29,5 +29,42 @@ class SubjectDetailTests(unittest.TestCase):
             self.assertIn("now merged", github_watch.format_facts([_n()]))
 
 
+class CommentCleanupTests(unittest.TestCase):
+    def test_html_and_headings_are_gone_before_cutting(self):
+        body = ('### Screenshots (demo data) for `ed84f424`\n<a href="https://raw.githubusercontent.com/x/01.png">'
+                '<img src="https://raw.githubusercontent.com/x/01.png" width="300"></a> ' + "word " * 60)
+        out = github._plain_comment(body)
+        self.assertNotIn("<", out)
+        self.assertNotIn("###", out)
+        self.assertTrue(out.startswith("Screenshots (demo data)"))
+        self.assertLessEqual(len(out), 203)
+
+
+class OwnPrTests(unittest.TestCase):
+    def _run(self, items, author):
+        saved = {}
+        with mock.patch("bot.github.notifications", return_value=items), \
+             mock.patch("bot.github._get", return_value={"user": {"login": author}}), \
+             mock.patch("bot.github_watch._load_seen", return_value={}), \
+             mock.patch("bot.github_watch._save_seen", side_effect=saved.update), \
+             mock.patch("config.GITHUB_USER", "MatthiasLubbertsen"):
+            return github_watch.new_notifications(), saved
+
+    def test_own_pr_is_skipped_and_marked_seen(self):
+        got, saved = self._run([_n()], "matthiaslubbertsen")
+        self.assertEqual(got, [])
+        self.assertEqual(saved, {"1": "t"})
+
+    def test_someone_elses_pr_still_comes_through(self):
+        got, _ = self._run([_n()], "someone")
+        self.assertEqual(len(got), 1)
+
+    def test_ci_failure_still_comes_through(self):
+        ci = {"id": "2", "reason": "ci_activity", "updated_at": "t", "repository": {"full_name": "a/b"},
+              "subject": {"title": "CI failed", "type": "CheckSuite", "url": None}}
+        got, _ = self._run([ci], "matthiaslubbertsen")
+        self.assertEqual(got, [ci])
+
+
 if __name__ == "__main__":
     unittest.main()

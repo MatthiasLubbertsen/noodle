@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 
 import datetime
@@ -6,7 +7,8 @@ import datetime
 from bot import state
 from bot.history_store import append_message_async
 from bot.llm import _call_chat
-from bot.slack_text import _clean_reply
+from bot.clean_words import RETRY_NOTE, find_banned
+from bot.slack_text import _clean_reply, strip_reasoning
 from bot.tz import AMSTERDAM_TZ
 
 logger = logging.getLogger("noodle")
@@ -18,7 +20,7 @@ logger = logging.getLogger("noodle")
 # rejected, and the caller's procedural fallback (bot/phrasebook.py) is what
 # actually helps there.
 _MAX_ATTEMPTS = 2
-_RETRY_DELAY_SECONDS = 3
+_RETRY_DELAY_SECONDS = 5
 
 
 def _permanent(exc: Exception) -> bool:
@@ -33,26 +35,49 @@ def _permanent(exc: Exception) -> bool:
 
 def complete(prompt: str, max_tokens: int = 400, detail: str = "") -> str | None:
     """one-off persona completion (not part of any conversation's memory).
-    retries once after a transient failure; returns None (never raises) only
-    once every attempt has failed or the reply came back empty - callers then
-    fall back, scheduled ones via bot/phrasebook.py."""
-    for attempt in range(1, _MAX_ATTEMPTS + 1):
+    tried twice (a scheduled dm can wait a few seconds; a blip shouldn't turn it into the
+    plain fallback), except after a permanent failure (see _permanent()). returns None
+    (never raises) if that fails or comes back empty - callers then fall back, scheduled
+    ones via bot/phrasebook.py. a reply with a banned word (bot/clean_words.py) gets one
+    extra try without it, and is scrubbed if it slips again (real incident, dec 18: the
+    promotion dm opened with "damn")."""
+    messages = [
+        {"role": "system", "content": state.SYSTEM_PROMPT},
+        {"role": "user", "content": prompt},
+    ]
+    swear_retried = False
+    attempt = 0
+    while attempt < _MAX_ATTEMPTS:
         try:
             resp = _call_chat(
-                [
-                    {"role": "system", "content": state.SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
+                messages,
                 detail=detail or " ".join(prompt.split()[:4]),
                 max_tokens=max_tokens,
             )
-            return _clean_reply(resp.choices[0].message.content or "") or None
+            raw = resp.choices[0].message.content or ""
+            banned = find_banned(strip_reasoning(raw))
+            if banned and not swear_retried:
+                swear_retried = True
+                logger.warning("one-off completion used a banned word (%s) - retrying once", ", ".join(banned))
+                messages = messages + [{"role": "system", "content": RETRY_NOTE}]
+                continue
+            text = _clean_reply(raw)
+            if text:
+                return text
         except Exception as exc:  # noqa: BLE001
-            logger.exception("one-off completion failed (attempt %d/%d)", attempt, _MAX_ATTEMPTS)
-            if _permanent(exc) or attempt == _MAX_ATTEMPTS:
+            logger.exception("one-off completion failed (attempt %d)", attempt + 1)
+            if _permanent(exc):
                 return None
+        if attempt == 0:
             time.sleep(_RETRY_DELAY_SECONDS)
+        attempt += 1
     return None
+
+
+def one_message(text: str | None) -> str | None:
+    """blank lines start a new slack message, so a dm that should be ONE message gets them
+    collapsed. real incidents: a github dm and a release note each went out as 3 messages."""
+    return re.sub(r"\n\s*\n", "\n", text).strip() if text else text
 
 
 def remember_facts(label: str, facts: str) -> None:
