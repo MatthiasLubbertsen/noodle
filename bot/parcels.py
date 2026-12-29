@@ -488,6 +488,8 @@ def mark_told(items: list[dict]) -> None:
 def label(p: dict) -> str:
     if p.get("name"):
         return p["name"]
+    if (p.get("country") or "NL") != "NL":  # he's sending it himself, so the sender is his own name
+        return f"the {CARRIERS[p['carrier']]} parcel to {p['country']}"
     sender = p["last"].get("sender")
     if sender:
         return f"the {sender} parcel"
@@ -505,7 +507,9 @@ def when(snap: dict, now: datetime.datetime | None = None) -> str:
         return ""
     days = (start.date() - now.date()).days
     day = {0: "today", 1: "tomorrow"}.get(days) or f"{start:%a} {start.day} {start:%b}".lower()
-    if (start.hour, start.minute) == (0, 0):  # a date without a time
+    if (start.hour, start.minute) == (0, 0):  # dates without a time, postnl abroad gives a few days
+        if end and end.date() > start.date() and (end.hour, end.minute) != (0, 0):
+            return f"{day} to {end:%a} {end.day} {end:%b}".lower()
         return day
     if end and end > start and end.date() == start.date():
         return f"{day} {start:%H:%M}-{end:%H:%M}"
@@ -522,7 +526,7 @@ def describe(p: dict, with_id: bool = False) -> str:
         bits.append(f"expected {when(s)}")
     if s["text"]:
         bits.append(f"carrier's own words: \"{s['text']}\"")
-    if s["sender"] and p.get("name"):
+    if s["sender"] and p.get("name") and (p.get("country") or "NL") == "NL":
         bits.append(f"sent by {s['sender']}")
     return ", ".join(bits)
 

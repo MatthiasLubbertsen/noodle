@@ -126,12 +126,18 @@ def _strip_group_ping(text: str) -> str:
     return "\n\n".join(kept)
 
 
+# a reasoning model's hidden thinking counts towards max_tokens too, so a tight cap can cut the visible
+# text off mid-word (real incident dec 29: "the matthias lubberts"). callers' caps are about the text;
+# this is added on top. unused tokens cost nothing.
+REASONING_HEADROOM = 2000
+
+
 def _call_chat(messages, tools=None, tool_choice=None, detail="", max_tokens=1000):
     kwargs = {
         "model": config.MODEL,
         "messages": messages,
         "temperature": 0.9,
-        "max_tokens": max_tokens,
+        "max_tokens": max_tokens + REASONING_HEADROOM,
     }
     if tools is not None:
         kwargs["tools"] = tools

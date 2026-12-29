@@ -364,6 +364,17 @@ class Words(State):
             facts = comp.call_args[0][0].split("facts:\n")[1]
             self.assertEqual(facts, f"- {name}: new delivery time tomorrow 14:00-15:00 (it was tomorrow 13:00-15:00)")
 
+    def test_a_parcel_he_sends_abroad_is_not_named_after_himself(self):
+        p = {**self.item(), "name": "", "country": "HR", "last": snap("in_transit", sender="Matthias L")}
+        self.assertEqual(parcels.label(p), "the postnl parcel to HR")
+        self.assertNotIn("Matthias L", parcels.describe({**p, "name": "gift"}))
+
+    def test_a_window_of_several_days(self):
+        now = datetime.datetime(2026, 12, 29, 18, 0, tzinfo=AMSTERDAM_TZ)
+        s = {"from": "2027-01-02T00:00:00+01:00", "to": "2027-01-04T23:59:59+01:00"}
+        self.assertEqual(parcels.when(s, now), "sat 2 jan to mon 4 jan")
+        self.assertEqual(parcels.when({**s, "to": "2027-01-02T23:59:59+01:00"}, now), "sat 2 jan")
+
     def test_plain_when_the_model_fails_or_drops_the_time(self):
         for reply in (None, "your lamp is coming"):
             self.assertEqual(self.compose(reply)[0],

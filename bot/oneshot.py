@@ -37,7 +37,7 @@ def complete(prompt: str, max_tokens: int = 400, detail: str = "") -> str | None
     """one-off persona completion (not part of any conversation's memory).
     tried twice (a scheduled dm can wait a few seconds; a blip shouldn't turn it into the
     plain fallback), except after a permanent failure (see _permanent()). returns None
-    (never raises) if that fails or comes back empty - callers then fall back, scheduled
+    (never raises) if that fails, comes back empty or was cut off at the token limit - callers then fall back, scheduled
     ones via bot/phrasebook.py. a reply with a banned word (bot/clean_words.py) gets one
     extra try without it, and is scrubbed if it slips again (real incident, dec 18: the
     promotion dm opened with "damn")."""
@@ -55,6 +55,9 @@ def complete(prompt: str, max_tokens: int = 400, detail: str = "") -> str | None
                 max_tokens=max_tokens,
             )
             raw = resp.choices[0].message.content or ""
+            if resp.choices[0].finish_reason == "length":  # cut off mid-sentence: never post half a message
+                logger.warning("one-off completion was cut off at the token limit (attempt %d)", attempt + 1)
+                raw = ""
             banned = find_banned(strip_reasoning(raw))
             if banned and not swear_retried:
                 swear_retried = True

@@ -549,6 +549,12 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
 - `handlers._process_locked()` drops blank fragments and, if none are left, posts a short
   hand-written "came up blank" line instead of an empty message.
 
+### 4c-vii. messages cut off mid-word
+- real incident (dec 29, the day after the switch to a new `MODEL`): a parcel dm was just "the matthias lubberts" and the
+  weather dm stopped at "(0.3mm in putten". hidden reasoning counts towards `max_tokens`, and scheduled messages had
+  caps of 100-300. `_call_chat()` now adds `REASONING_HEADROOM` to every cap, and `oneshot.complete()` treats
+  `finish_reason == "length"` as a failed try: once more, then the plain fallback. half a message is never posted.
+
 ### 4d. memory: live context (in-memory) + persisted, embedded history
 - **live context.** noodle keeps a per-conversation history (`state.MEMORY`,
   keyed by `bot.memory.conv_key()`) of the last ~12 user turns, including
