@@ -44,6 +44,7 @@ noodle/
     memory.py             # per-conversation memory helpers (+ the stable dm key)
     history_store.py      # persistent + embedded memory (sqlite), semantic search
     embeddings.py         # calls the ai endpoint's /embeddings route
+    embed_queue.py        # durable queue of embeddings the endpoint couldn't do yet, see 4d-i
     exa.py                # calls the ai endpoint's /exa/answer + /exa/contents routes (web_search, fetch_url)
     webfetch.py           # fetch_url: guarded direct GET, html to text, exa fallback
     chunk.py              # splits replies into small slack messages
@@ -54,6 +55,8 @@ noodle/
     interests.py          # topics matthias avoids (halloween, death themes): filtered from days, holidays, greetings
     news.py               # hack club news rss + persisted "seen" state
     morning.py            # builds the tiny morning wakeup message
+    greeting.py           # matthias's own greeting api (the morning dm's opening line), see 7
+    phrasebook.py         # procedural fallback sentences for when the model is out, see 7t
     scheduler.py          # daily background jobs (ping reminder, morning dm)
     tz.py                 # shared Europe/Amsterdam timezone constant
     usergroups.py         # add/remove a user from a slack usergroup
@@ -96,11 +99,13 @@ noodle/
     progress.py           # "on it" message when a tool call takes more than 4 seconds, see 7q
     maintenance.py        # backfill/fix jobs noodle runs itself from a dm (maintenance tool), see 7p
     mute.py               # "shut up noodle": mutes a thread/channel until someone pings @noodle, see 2
-  tests/                  # unittest suite (`python -m unittest discover -s tests -t .`, needs requirements.txt + `websockets`)
+  tests/                  # unittest suite (`python -m unittest discover -s tests -t .`, needs requirements.txt + `websockets` + `tzdata`)
     fake_slack.py         # fake slack: web api over http + the web client's rtm websocket (records calls/frames, can drop, refuse, push)
     test_rtm.py           # bot/rtm.py against fake_slack: connect, ping, typing, reconnect_url, expired session
     test_handlers.py      # bot/handlers.py with a real WebClient against fake_slack, only the model stubbed
     test_text.py, test_dice_reminders.py, test_sky.py, test_hackatime_watch.py
+    test_embed_queue.py   # embeddings queued while the endpoint is down, then backfilled
+    test_degraded.py      # the greeting api, oneshot's retries, the procedural fallbacks
     test_invite.py        # bot/invite.py: batches, already-in/failed users, once only, too late
     test_watch.py         # bot/watch.py: join ephemeral + opt-in button, the old auto-add mode, the button's action handler
   .github/                # workflows: docker.yml (gates on tests.yml, then builds/pushes images), tests.yml (python tests, lint, sandbox syntax, compose check), dependabot.yml
@@ -488,8 +493,8 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   at all, and `morning._plain_greeting()` swaps a reply that still announces "no holidays..." for a plain one.
   `almanac._foreign()` drops other countries' national days ("Armed Forces Day (Bangladesh)", "Doctors' Day
   (Cuba)"), which made greetings like "good morning cuba sure made today armed forces day".
-- **model outages look human:** `oneshot.complete()` tries twice (5s apart). when it still fails the greeting is a
-  plain "good morning!" (it used to add "(i had trouble putting today's update together, sorry)", every day of a
+- **model outages look human:** `oneshot.complete()` tries twice (5s apart, not after a 4xx). when it still fails
+  the greeting is just the opener line from `bot/greeting.py` (or a plain "good morning!") (it used to add "(i had trouble putting today's update together, sorry)", every day of a
   week-long outage nov 24-30) and the wrap-up is one sentence ("day's done: 34 slack messages today (you usually
   send about 56) and 66 tracks played.") instead of a bullet list saying "his usual average".
 - the weather prompt names only the places in the facts (it once called them "the randstad"); the persona prompt
@@ -608,6 +613,7 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   be searched (never hydrated into live context) and, combined with the
   permalink dedup, this means a failed day just gets retried cleanly on the
   next backfill run instead of silently and permanently lost.
+- **neither failure mode loses the text any more** - see 4d-i.
 - **a reply's tool calls are stored with it** (`tools` column, json, written by `llm._remember(..., tools=)` from
   `history_store.tool_record()`) and `load_history()` replays them as the assistant `tool_calls` + `tool` messages
   right before that reply. real incident (dec 28): after restarts the restored dm history held only bare claims
@@ -638,6 +644,39 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   a plain restart of the same container would have been fine. see "running
   it with docker" in the README for the one-time `chmod 777 data logs` the
   non-root `appuser` needs the first time those host directories get created.
+
+### 4d-i. the embedding queue (`bot/embed_queue.py`)
+`bot/embeddings.py` giving up used to end in one of two silent losses: a row
+stored with a `NULL` embedding (invisible to `search_memory` forever, and
+nothing would ever come back for it), or - with `require_embedding` - no row
+at all, so the day was simply gone until someone noticed and ran the backfill
+by hand. that is exactly what happened when hack club ai ran out of credit: a
+dm saying "i couldn't save today's @matthias-day recap to my journal".
+- both failures now hand the work to a durable queue (`data/embed_queue.json`)
+  instead of dropping it. a stored-but-unembedded row queues its id (fill the
+  column in later); a `require_embedding` row queues **the whole row**, text
+  and all, and is inserted only once its embedding works - so the db still
+  never holds a dead, never-searchable row, and the permalink dedup still
+  means a backfill run that gets there first wins.
+- a queued insert keeps its original `created_at`, so a recap lands on the day
+  it happened, not the day the provider came back.
+- the file is written **atomically** (temp file + `fsync` + `os.replace`, the
+  pattern from `bot/wakeup.py:_mark_sent()`): a crash mid-write leaves the
+  previous queue, not a truncated one. a garbled file starts the queue empty
+  rather than crashing the worker on every pass.
+- `start_worker()` is started by `build_app()` right after `init_db()`. it
+  drains every `RETRY_SECONDS` (300): it works through the queue in order and
+  stops at the first entry that still fails, so a provider that's still down
+  costs one call per pass. `append_message(..., embedding=...)` is how the
+  worker writes back, and that argument is also what stops it re-queueing its
+  own work.
+- `MAX_PENDING` (2000) caps the file; past that the newest entry is dropped
+  with a warning, since the oldest are the ones nothing else will retry.
+- **what matthias is told changed too.** `matthias_day._persist_recap()` now
+  returns `"saved"` / `"queued"` / `"lost"`, and `persist_ping()` only sends
+  the old "i couldn't save it, go run the backfill" dm for `"lost"` (no
+  permalink). a recap the queue is holding gets a one-line heads-up and no
+  homework.
 
 ### 4e. messages to the same conversation are serialized
 - `handlers.handle_message()` spawns a new thread per incoming slack event
@@ -961,14 +1000,24 @@ is derived from `TOOLS`, so that one is automatic), the matthias-only line in
   file yet) every article currently in the feed is marked seen and nothing is
   reported, since matthias said he'd already read everything available at
   setup time — only articles published after that count as "new".
+- **the greeting line itself doesn't need the model.** `morning.opener()` asks
+  matthias's own api (`bot/greeting.py`, `https://api.matthiaz.dev/greeting`,
+  no key) for one line out of a pool of ~2800, and the model is then told to
+  open with exactly that. **the timezone goes as `tz=Europe/Amsterdam`** - the
+  api reads the caller's ip otherwise, which from a server is wherever the
+  server is, and the greeting would be built for the wrong hour. (there is no
+  `timezone` parameter: that spelling is ignored and falls back to the ip
+  silently.) it fails soft: unreachable, a junk body, or an answer whose
+  `local_time` isn't amsterdam's hour (so `tz` didn't take) all fall back to
+  the plain local `morning._greeting_word()`.
 - `bot/morning.py` exposes two builders, sent as two separate messages by
   `scheduler._send_morning_dm()`:
   - `build_greeting_message()` asks the model (using the normal persona
     system prompt, one-off call, not the regular per-conversation `MEMORY`)
     for ONE tiny 1-2 sentence good-morning message covering only the
-    good-morning + today's silly/named day (if any) — explicitly told to
-    skip it entirely rather than announcing "nothing special today", and to
-    never mention news. kept deliberately small.
+    good-morning + today's silly/named day (if any), and never news. with no
+    silly day and no dutch holiday the model isn't asked at all: the opener
+    line is the whole greeting. kept deliberately small.
   - `build_news_message()` is a separate, hand-written (not model-generated)
     message listing new hack club news articles, returning `None` when
     there's nothing new - in which case `_send_morning_dm()` sends only the
@@ -1351,7 +1400,13 @@ dm with `files_upload_v2` (needs the `files:write` scope on noodle's token).
   an unrelated reply. with no game named, "again" now only starts the last game together with a
   real play word (`play`, `rematch`, `new game`...) or as the whole message ("again!").
 - an embeddings 502 in the logs is the ai endpoint failing upstream; `embeddings.py` retries once
-  and a row that still fails is stored without an embedding (chat is unaffected).
+  and a row that still fails is stored without an embedding (chat is unaffected) - and queued in
+  `data/embed_queue.json` so it's embedded once the endpoint is back, see 4d-i.
+- the whole ai endpoint being out (hack club ai runs out of credit until someone tops up
+  hcb.hackclub.com/ai) is a temporary outage to ride out, not a reason to move provider. what it
+  looks like: embeddings queue up (4d-i), scheduled messages come out procedurally (7t), the
+  unprompted-reply gate fails soft to "no" as it always has, and chat replies say plainly that
+  the model is down.
 
 ### 7j. dutch holidays, tonight's sky, aurora alerts
 - **holidays** (`bot/holidays.py`, nager.date, no key, cached per year+country): the morning
@@ -1617,6 +1672,35 @@ from `_run_code` if that should change). it needs no credential, so it is always
 - tested in `tests/test_kiri_watch.py` (prerelease tags, numeric order, notes grace, one-shot, the link
   fallback); also dry-run against kiri's real v0.3.3 notes + readme.
 
+### 7t. procedural fallbacks when the model is out (`bot/phrasebook.py`)
+a scheduled message still has to arrive when the model call has failed. it used
+to arrive clunky - `morning.py`'s "good morning! (i had trouble putting today's
+update together, sorry)" - so the degraded messages are now assembled from
+templates and small word pools instead: short, varied, still lowercase and
+warm, and with no model involved at all.
+- **retries come first, always.** `oneshot.complete()` retries a transient
+  failure once (5s apart) before giving up; a 4xx (a rejected request, an
+  out-of-credit account) and a `state.client` that isn't built yet are not
+  retried, since the second attempt would fail the same way. only once that is
+  spent does a fallback fire. `morning.build_greeting_message()` used to call
+  `state.client` directly and so had no retry at all - it goes through
+  `complete()` now.
+- **scheduled and proactive messages only:** the weather, the news, the weekly
+  journal + music recaps, and the daily recap reply. the morning greeting (the
+  bare opener from `bot/greeting.py`) and the wrap-up (one plain sentence) get
+  no apology and no raw list, see 4c-v. **NOT chat replies** - `handlers.py`'s two error fallbacks stay
+  exactly as they are. faking a conversational answer would be pretending to
+  have understood him, and the model is the thing that's down.
+- **facts are never dropped for prose.** where the message exists to carry
+  numbers or links (the weather, the news, the music recap),
+  `phrasebook.with_facts()` puts one short clause in front and hands over the
+  raw facts underneath. the weekly journal is the exception: summarising IS
+  the model's part and his recaps are already in the journal, so it says that
+  in a line rather than pasting his week back at him.
+- only the "the model is down" path uses the phrasebook. a model that answered
+  but dropped a verbatim link or mention is a different failure and keeps its
+  existing plain line - saying "my brain's offline" there would be a lie.
+
 ### 8. channel join/leave analytics
 - `application.event("member_joined_channel")` / `"member_left_channel")`
   (wired in `build_app()`) call into `bot/watch.py`. both handlers ignore
@@ -1718,6 +1802,10 @@ python -m venv .venv
 pip install -r requirements.txt
 python main.py
 ```
+
+`tzdata` is in `requirements.txt` for a reason: `zoneinfo` has no tz database
+of its own on windows (and none on a slim linux image), so without it
+`bot/tz.py` raises `ZoneInfoNotFoundError` and ~18 tests error out.
 
 you should see `starting noodle in socket mode...` and `noodle online as ...`
 in the console. then DM noodle from the `USER_ID` account to test the persona.

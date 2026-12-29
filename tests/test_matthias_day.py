@@ -15,9 +15,10 @@ def client(history=None):
 
 
 class PersistPingAlerts(unittest.TestCase):
-    def run_ping(self, text, *, stored=True, blocks=None, history=None, notify=True):
+    def run_ping(self, text, *, stored=True, queued=False, blocks=None, history=None, notify=True):
         with mock.patch.object(matthias_day, "append_message"), \
              mock.patch.object(matthias_day, "has_permalink", return_value=stored), \
+             mock.patch.object(matthias_day.embed_queue, "holds_permalink", return_value=queued), \
              mock.patch.object(matthias_day, "alert") as alert:
             matthias_day.persist_ping(client(history), "C1", TS, text, blocks, notify)
         return alert
@@ -27,6 +28,15 @@ class PersistPingAlerts(unittest.TestCase):
 
     def test_recap_that_could_not_be_saved_alerts(self):
         self.assertTrue(self.run_ping(PING + "\n• did a thing", stored=False).called)
+
+    def test_a_queued_recap_says_so_instead_of_claiming_it_was_lost(self):
+        # the embeddings api is down, so bot/embed_queue.py is holding the recap -
+        # that is not the "i couldn't save it, go run the backfill" message
+        alert = self.run_ping(PING + "\n• did a thing", stored=False, queued=True)
+        self.assertTrue(alert.called)
+        text = alert.call_args.args[0]
+        self.assertIn("queued", text)
+        self.assertNotIn("backfill", text)
 
     def test_short_reping_is_silent(self):
         self.assertFalse(self.run_ping("<!subteam^S0AK8LYJ8FR> ^^").called)

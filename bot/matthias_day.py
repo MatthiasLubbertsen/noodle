@@ -3,6 +3,7 @@ import logging
 import re
 
 import config
+from bot import embed_queue
 from bot.history_store import append_message, has_permalink
 from bot.slack_text import _matthias_day_pinged
 from bot.tz import AMSTERDAM_TZ
@@ -222,15 +223,21 @@ def persist_ping(
 
     when a real recap can't be saved, or a message that looks like one has no bullets,
     matthias gets a dm (`notify`; the backfill script turns it off, it would send one
-    per failed old day).
+    per failed old day). a recap held by bot/embed_queue.py because the embeddings api
+    is down is NOT a failure - it gets a one-line heads-up instead, and no homework.
     """
     content = recap_content(client, channel, ts, raw_text, blocks)
     if content:
-        if not _persist_recap(client, channel, ts, content) and notify:
+        outcome = _persist_recap(client, channel, ts, content)
+        if outcome == "queued" and notify:
             alert(
-                "i couldn't save today's @matthias-day recap to my journal (no permalink "
-                "or the embedding failed, check the logs). `python -m scripts.backfill_matthias_day` "
-                "will pick it up later."
+                "got today's recap - the embeddings api is down, so it's queued and "
+                "lands in my journal the moment that's back. nothing for you to do."
+            )
+        elif outcome == "lost" and notify:
+            alert(
+                "i couldn't save today's @matthias-day recap to my journal (no permalink, "
+                "check the logs). `python -m scripts.backfill_matthias_day` will pick it up later."
             )
         return
     logger.info(
@@ -306,7 +313,8 @@ def _recover_recap_before(client, channel: str, ts: str) -> bool:
         content = message_recap(text, msg.get("blocks"))
         if content:
             logger.info("recovered recap above re-ping %s: %r", ts, content[:60])
-            return _persist_recap(client, channel, msg["ts"], content)
+            # "queued" counts as handled: the recap is safe, just not filed yet
+            return _persist_recap(client, channel, msg["ts"], content) != "lost"
         if _matthias_day_pinged(text):
             continue  # another re-ping - keep looking further up
         break
@@ -314,8 +322,13 @@ def _recover_recap_before(client, channel: str, ts: str) -> bool:
     return False
 
 
-def _persist_recap(client, channel: str, ts: str, content: str) -> bool:
-    """store one cleaned recap, dated to the day it is about (recap_created_at), with its permalink."""
+def _persist_recap(client, channel: str, ts: str, content: str) -> str:
+    """store one cleaned recap, dated to the day it is about (recap_created_at), with its permalink.
+
+    returns "saved", "queued" (the embeddings api is down, so bot/embed_queue.py is
+    holding the recap and will file it once it's back - nothing to do) or "lost" (no
+    permalink: nothing was stored and nothing will retry it on its own).
+    """
     permalink = None
     try:
         resp = client.chat_getPermalink(channel=channel, message_ts=ts)
@@ -328,7 +341,7 @@ def _persist_recap(client, channel: str, ts: str, content: str) -> bool:
         # get inserted again on every backfill. skip it instead; the next
         # backfill run retries it.
         logger.warning("skipping matthias-day ping %s (no permalink) - safe to retry later", ts)
-        return False
+        return "lost"
     created_at = recap_created_at(ts)
     append_message(
         conv_key(channel),
@@ -346,4 +359,6 @@ def _persist_recap(client, channel: str, ts: str, content: str) -> bool:
         # cleanly on the next backfill run instead of being silently lost.
         require_embedding=True,
     )
-    return has_permalink(permalink)
+    if has_permalink(permalink):
+        return "saved"
+    return "queued" if embed_queue.holds_permalink(permalink) else "lost"

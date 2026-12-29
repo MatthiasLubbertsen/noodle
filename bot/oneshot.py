@@ -13,20 +13,41 @@ from bot.tz import AMSTERDAM_TZ
 
 logger = logging.getLogger("noodle")
 
+# these are scheduled messages: nothing is waiting on the reply, so a second
+# try costs nobody anything and clears the usual transient blips (a timeout, a
+# 502 from the proxy, one bad gateway). same shape as bot/embeddings.py.
+# a 4xx is not retried - a rejected request or an out-of-credit account stays
+# rejected, and the caller's procedural fallback (bot/phrasebook.py) is what
+# actually helps there.
+_MAX_ATTEMPTS = 2
+_RETRY_DELAY_SECONDS = 5
+
+
+def _permanent(exc: Exception) -> bool:
+    """is trying again pointless? a rejected request or an out-of-credit account
+    (4xx) comes back the same way, and no client at all means there's nothing to
+    call - only a transient failure is worth a second attempt."""
+    if state.client is None:
+        return True
+    status = getattr(exc, "status_code", None)
+    return isinstance(status, int) and 400 <= status < 500
+
 
 def complete(prompt: str, max_tokens: int = 400, detail: str = "") -> str | None:
     """one-off persona completion (not part of any conversation's memory).
     tried twice (a scheduled dm can wait a few seconds; a blip shouldn't turn it into the
-    plain fallback). returns None if both fail or come back empty. a reply with a banned word
-    (bot/clean_words.py) gets one extra try without it, and is scrubbed if it slips again
-    (real incident, dec 18: the promotion dm opened with "damn")."""
+    plain fallback), except after a permanent failure (see _permanent()). returns None
+    (never raises) if that fails or comes back empty - callers then fall back, scheduled
+    ones via bot/phrasebook.py. a reply with a banned word (bot/clean_words.py) gets one
+    extra try without it, and is scrubbed if it slips again (real incident, dec 18: the
+    promotion dm opened with "damn")."""
     messages = [
         {"role": "system", "content": state.SYSTEM_PROMPT},
         {"role": "user", "content": prompt},
     ]
     swear_retried = False
     attempt = 0
-    while attempt < 2:
+    while attempt < _MAX_ATTEMPTS:
         try:
             resp = _call_chat(
                 messages,
@@ -43,10 +64,12 @@ def complete(prompt: str, max_tokens: int = 400, detail: str = "") -> str | None
             text = _clean_reply(raw)
             if text:
                 return text
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             logger.exception("one-off completion failed (attempt %d)", attempt + 1)
+            if _permanent(exc):
+                return None
         if attempt == 0:
-            time.sleep(5)
+            time.sleep(_RETRY_DELAY_SECONDS)
         attempt += 1
     return None
 

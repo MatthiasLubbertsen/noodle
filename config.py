@@ -279,4 +279,6 @@ GAMES_STATE_PATH = DATA_DIR / "games.json"
 MESSAGE_AVERAGE_PATH = DATA_DIR / "message_average.json"
 # threads/channels matthias told noodle to shut up in, see bot/mute.py
 MUTED_PATH = DATA_DIR / "muted.json"
+# embeddings the ai endpoint couldn't do yet, kept until it can (bot/embed_queue.py)
+EMBED_QUEUE_PATH = DATA_DIR / "embed_queue.json"
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")

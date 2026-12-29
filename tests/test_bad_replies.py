@@ -7,18 +7,31 @@ from bot import almanac, github_watch, morning, oneshot, wrapup
 
 
 class GreetingTests(unittest.TestCase):
+    def setUp(self):
+        # no live greeting api: the opener falls back to the local word
+        p = mock.patch("bot.morning.greeting.fetch", return_value=None)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_no_day_no_mention_of_it(self):
         with mock.patch("bot.morning.fun_holidays_today", return_value=[]), \
              mock.patch("bot.morning.today_nl", return_value=None), \
-             mock.patch("bot.morning._ask_greeting", return_value="good morning! no holidays or silly days worth mentioning today.") as ask:
+             mock.patch("bot.morning.complete") as ask:
             out = morning.build_greeting_message()
         self.assertNotIn("holiday", out)
-        self.assertNotIn("holiday", ask.call_args[0][0].split("say nothing")[0])
+        ask.assert_not_called()
+
+    def test_announcing_nothing_special_is_swapped_for_the_opener(self):
+        with mock.patch("bot.morning.fun_holidays_today", return_value=["World Soil Day"]), \
+             mock.patch("bot.morning.today_nl", return_value=None), \
+             mock.patch("bot.morning.complete", return_value="good morning! no holidays worth mentioning today."):
+            out = morning.build_greeting_message()
+        self.assertNotIn("holiday", out)
 
     def test_model_down_has_no_apology(self):
         with mock.patch("bot.morning.fun_holidays_today", return_value=["World Soil Day"]), \
              mock.patch("bot.morning.today_nl", return_value=None), \
-             mock.patch("bot.morning._ask_greeting", return_value=None):
+             mock.patch("bot.morning.complete", return_value=None):
             out = morning.build_greeting_message()
         self.assertNotIn("sorry", out)
         self.assertNotIn("trouble", out)
@@ -26,7 +39,7 @@ class GreetingTests(unittest.TestCase):
     def test_real_greeting_kept(self):
         with mock.patch("bot.morning.fun_holidays_today", return_value=["World Soil Day"]), \
              mock.patch("bot.morning.today_nl", return_value=None), \
-             mock.patch("bot.morning._ask_greeting", return_value="morning, it's world soil day."):
+             mock.patch("bot.morning.complete", return_value="morning, it's world soil day."):
             self.assertEqual(morning.build_greeting_message(), "morning, it's world soil day.")
 
 
