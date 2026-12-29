@@ -1549,6 +1549,8 @@ from `_run_code` if that should change). it needs no credential, so it is always
     `colli: {}`. status comes from the scan codes (`observationCode`), the dutch sentence is only a fallback.
     a parcel going abroad needs the destination `country` (tool arg, two letters) and that country's postcode;
     a postcode written the international way ("HR-21000") sets the country itself (`postcode_country()`).
+    abroad, postnl files the parcel under the postcode as written on the label, so an empty answer is tried again
+    as `-HR-HR-21000` and then `-HR` without a postcode (`_postnl_keys()`, real incident dec 29).
     without them it's looked up as `-NL-` with `PARCEL_POSTCODE` and comes back empty (real incident dec 28, a
     packet abroad). foreign postcodes are only accepted with a non-nl country, and his own postcode is never
     used for one.

@@ -208,13 +208,27 @@ def read_postnl(colli: dict) -> dict:
                  names.get("companyName") or names.get("personName"))
 
 
+def _postnl_keys(p: dict) -> list[str]:
+    """the lookups to try, in order. abroad, postnl files a parcel under the postcode exactly as it was
+    written on the label: "HR-21000" became `<code>-HR-HR-21000` and `-HR-21000` came back empty (real
+    incident dec 29; the night before `-HR-21000` still worked). so abroad: plain, with the country
+    prefix, then without a postcode."""
+    country, pc = p.get("country") or "NL", p.get("postcode") or ""
+    first = "-".join(x for x in (p["code"], country, pc) if x)
+    if country == "NL" or not pc:
+        return [first]
+    return [first, f"{p['code']}-{country}-{country}-{pc}", f"{p['code']}-{country}"]
+
+
 def _postnl(p: dict) -> dict:
-    key = "-".join(x for x in (p["code"], p.get("country") or "NL", p.get("postcode")) if x)
-    data = get_json(f"https://jouw.postnl.nl/track-and-trace/api/trackAndTrace/{key}", {"language": "nl"},
-                    {"User-Agent": USER_AGENT}, timeout=TIMEOUT)
-    colli = data.get("colli") or {}
-    found = colli.get(p["code"]) or next(iter(colli.values()), None)
-    return read_postnl(found) if found else _snap("not_found")
+    for key in _postnl_keys(p):
+        data = get_json(f"https://jouw.postnl.nl/track-and-trace/api/trackAndTrace/{key}", {"language": "nl"},
+                        {"User-Agent": USER_AGENT}, timeout=TIMEOUT)
+        colli = data.get("colli") or {}
+        found = colli.get(p["code"]) or next(iter(colli.values()), None)
+        if found:
+            return read_postnl(found)
+    return _snap("not_found")
 
 
 # dhl: a coarse category per scan, refined by the scan's own status where the category can't tell

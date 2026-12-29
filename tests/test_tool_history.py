@@ -145,5 +145,22 @@ class PostcodeCountryTests(unittest.TestCase):
         self.assertEqual((seen[0]["country"], seen[0]["postcode"]), ("HR", "21000"))
 
 
+class PostnlAbroadKeyTests(unittest.TestCase):
+    def test_keys(self):
+        self.assertEqual(parcels._postnl_keys({"code": "X1", "country": "NL", "postcode": "1234AB"}), ["X1-NL-1234AB"])
+        self.assertEqual(parcels._postnl_keys({"code": "X1", "country": "HR", "postcode": "21000"}),
+                         ["X1-HR-21000", "X1-HR-HR-21000", "X1-HR"])
+
+    def test_falls_through_to_the_key_that_finds_it(self):
+        asked = []
+        def fake(url, *a, **k):
+            asked.append(url.rsplit("/", 1)[1])
+            return {"colli": {"X1": {"barcode": "X1"}}} if url.endswith("-HR-HR-21000") else {"colli": {}}
+        with mock.patch.object(parcels, "get_json", side_effect=fake), \
+             mock.patch.object(parcels, "read_postnl", return_value="read"):
+            self.assertEqual(parcels._postnl({"code": "X1", "country": "HR", "postcode": "21000"}), "read")
+        self.assertEqual(asked, ["X1-HR-21000", "X1-HR-HR-21000"])
+
+
 if __name__ == "__main__":
     unittest.main()
