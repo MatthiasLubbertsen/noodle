@@ -1,5 +1,6 @@
 import datetime
 import json
+import re
 import logging
 import sqlite3
 import threading
@@ -27,7 +28,8 @@ def init_db() -> None:
                 user_id TEXT,
                 embedding TEXT,
                 created_at TEXT NOT NULL,
-                permalink TEXT
+                permalink TEXT,
+                tools TEXT
             )
             """
         )
@@ -35,6 +37,8 @@ def init_db() -> None:
         existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
         if "permalink" not in existing_cols:
             conn.execute("ALTER TABLE messages ADD COLUMN permalink TEXT")
+        if "tools" not in existing_cols:  # the tool calls behind a reply, see tool_record()
+            conn.execute("ALTER TABLE messages ADD COLUMN tools TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_messages_conv_key ON messages (conv_key, id)"
         )
@@ -52,6 +56,7 @@ def append_message(
     created_at: str | None = None,
     permalink: str | None = None,
     require_embedding: bool = False,
+    tools: list[dict] | None = None,
 ) -> None:
     """persist one turn (and its embedding, if that succeeds).
 
@@ -100,9 +105,10 @@ def append_message(
         conn = sqlite3.connect(config.MEMORY_DB_PATH)
         try:
             conn.execute(
-                "INSERT INTO messages (conv_key, kind, role, content, user_id, embedding, created_at, permalink) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (conv_key, kind, role, content, user_id, embedding_json, timestamp, permalink),
+                "INSERT INTO messages (conv_key, kind, role, content, user_id, embedding, created_at, permalink, tools) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (conv_key, kind, role, content, user_id, embedding_json, timestamp, permalink,
+                 json.dumps(tools, ensure_ascii=False) if tools else None),
             )
             conn.commit()
         finally:
@@ -220,7 +226,8 @@ def has_permalink(permalink: str) -> bool:
 
 
 def append_message_async(
-    conv_key: str, kind: str, role: str, content: str, user_id: str | None = None
+    conv_key: str, kind: str, role: str, content: str, user_id: str | None = None,
+    tools: list[dict] | None = None,
 ) -> None:
     """fire-and-forget append_message() in the background.
 
@@ -235,18 +242,54 @@ def append_message_async(
     threading.Thread(
         target=append_message,
         args=(conv_key, kind, role, content),
-        kwargs={"user_id": user_id, "created_at": sent_at},
+        kwargs={"user_id": user_id, "created_at": sent_at, "tools": tools},
         daemon=True,
     ).start()
 
 
+# arguments that never go into memory, for any tool (parcels' postcode and link, credentials)
+_PRIVATE_ARGS = re.compile(r"postcode|link|url|password|secret|token|key", re.I)
+TOOL_RESULT_CHARS = 400
+
+
+def tool_record(name: str, args: dict, result: str) -> dict:
+    """one tool call as it is stored with the reply: private arguments dropped, the result cut short.
+    replayed by load_history() so the restored context shows noodle calling tools instead of a bare
+    "subscribed!" (real incident dec 28: after restarts the history held only claims, and the model
+    copied them: it said it tracked a parcel three times without calling the tool)."""
+    safe = {k: v for k, v in (args or {}).items() if not _PRIVATE_ARGS.search(str(k))}
+    result = str(result or "")
+    if len(result) > TOOL_RESULT_CHARS:
+        result = result[:TOOL_RESULT_CHARS] + " [...]"
+    return {"name": name, "args": safe, "result": result}
+
+
+def _replay(row_id: int, tools_json: str | None) -> list[dict]:
+    """the stored tool calls of one reply as the assistant tool_calls + tool messages before it."""
+    try:
+        tools = json.loads(tools_json) if tools_json else []
+    except (TypeError, ValueError):
+        return []
+    tools = [t for t in tools if isinstance(t, dict) and t.get("name")]
+    if not tools:
+        return []
+    ids = [f"stored_{row_id}_{i}" for i in range(len(tools))]
+    call = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": i, "type": "function",
+         "function": {"name": t["name"], "arguments": json.dumps(t.get("args") or {}, ensure_ascii=False)}}
+        for i, t in zip(ids, tools)]}
+    return [call] + [{"role": "tool", "tool_call_id": i, "content": str(t.get("result") or "")}
+                     for i, t in zip(ids, tools)]
+
+
 def load_history(conv_key: str, limit: int = 48) -> list[dict]:
-    """load the most recent persisted turns for one conversation, oldest first."""
+    """load the most recent persisted turns for one conversation, oldest first. a reply that was
+    made with tools comes back with those calls before it (see tool_record())."""
     try:
         conn = sqlite3.connect(config.MEMORY_DB_PATH)
         try:
             rows = conn.execute(
-                "SELECT role, content FROM messages WHERE conv_key = ? "
+                "SELECT id, role, content, tools FROM messages WHERE conv_key = ? "
                 "ORDER BY julianday(created_at) DESC, id DESC LIMIT ?",
                 (conv_key, limit),
             ).fetchall()
@@ -256,7 +299,12 @@ def load_history(conv_key: str, limit: int = 48) -> list[dict]:
         logger.exception("failed to load persisted history (conv_key=%s)", conv_key)
         return []
     rows.reverse()
-    return [{"role": role, "content": content} for role, content in rows]
+    out: list[dict] = []
+    for row_id, role, content, tools in rows:
+        if role == "assistant":
+            out.extend(_replay(row_id, tools))
+        out.append({"role": role, "content": content})
+    return out
 
 
 def load_assistant_replies(conv_key: str, limit: int = 300) -> list[dict]:

@@ -3,12 +3,11 @@ import logging
 
 import config
 from bot import hackatime
-from bot.oneshot import complete, remember_facts
 
 logger = logging.getLogger("noodle")
 
 # every full hour matthias's all-time hackatime total for a project crosses gets a plain
-# line in LOGS_CHANNEL_ID; every 5 hours also gets a persona-written post in his channel
+# line in LOGS_CHANNEL_ID, and a persona post in the channels subscribed to it (bot/sailors_log.py)
 
 
 def _load() -> dict | None:
@@ -52,25 +51,3 @@ def new_milestones() -> list[tuple[str, int, int]]:
 def log_line(name: str, before: int, hours: int) -> str:
     jump = f" (was {before}h at the last check)" if hours - before > 1 else ""
     return f"hackatime: matthias hit {hours}h on `{name}`{jump}"
-
-
-def five_hour_mark(before: int, hours: int) -> int | None:
-    """the highest multiple of 5 crossed, if any."""
-    mark = hours // 5 * 5
-    return mark if mark > before and mark > 0 else None
-
-
-def compose_milestone(name: str, hours: int) -> str:
-    repo = hackatime.project_repo(name)
-    facts = f"project: {name}\nall-time coding time on it: {hours} hours (hackatime)" + (f"\nrepo: {repo}" if repo else "")
-    remember_facts("hackatime milestone", facts)
-    text = complete(
-        f"matthias just passed {hours} hours of coding on one of his projects. announce it in "
-        "his own slack channel in your own voice: one or two short sentences, proud with a "
-        "little teasing, no @mentions. keep the repo link exactly as given if there is one. "
-        "use ONLY these facts.\n\nfacts:\n" + facts,
-        max_tokens=120,
-    )
-    if text and (not repo or repo.removeprefix("https://") in text):
-        return text
-    return f"matthias just passed {hours}h on {name}!" + (f" {repo}" if repo else "")

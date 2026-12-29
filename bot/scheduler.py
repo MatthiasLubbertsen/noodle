@@ -4,7 +4,7 @@ import threading
 import time
 
 import config
-from bot import admin_watch, features, github, github_watch, hackatime, hackatime_watch, kiri_watch, proactive, release_watch, reminders, sky, state, uptime_watch, watch
+from bot import admin_watch, features, github, github_watch, hackatime, hackatime_watch, invite, kiri_watch, parcels, proactive, release_watch, reminders, sailors_log, sky, state, uptime_watch, watch
 from bot.chunk import chunk_response
 from bot.history_store import append_message_async
 from bot.llm import _kind_for
@@ -193,19 +193,29 @@ def _run_uptime_watcher() -> None:
 
 
 def _check_hackatime() -> None:
-    """every full hour on a project: a plain line in the logs channel; every 5 hours: a
-    persona post in his own channel. these are about his public coding, not dms to him,
-    so they don't go through the proactive guardrails. new_milestones() has already marked
-    them reported, so one failing post must not stop the others."""
+    """every full hour on a project: a persona post in each channel subscribed to it
+    (bot/sailors_log.py) and a plain line in the logs channel, unless that one is subscribed
+    itself. these are about his public coding, not dms to him, so they don't go through the
+    proactive guardrails. new_milestones() has already marked them reported, so one failing
+    post must not stop the others."""
     for name, before, hours in hackatime_watch.new_milestones():
+        logger.info("hackatime milestone: %s %dh -> %dh", name, before, hours)
         try:
-            watch._log(hackatime_watch.log_line(name, before, hours))
-            mark = hackatime_watch.five_hour_mark(before, hours)
-            if mark and config.MATTHIAS_DAY_CHANNEL_ID:
-                _deliver(config.MATTHIAS_DAY_CHANNEL_ID, None, hackatime_watch.compose_milestone(name, mark))
-            logger.info("hackatime milestone: %s %dh -> %dh", name, before, hours)
+            subscribed = sailors_log.channels_for(name)
         except Exception:  # noqa: BLE001
-            logger.exception("hackatime milestone post failed for %s (%dh)", name, hours)
+            logger.exception("couldn't read the sailors log subscriptions")
+            subscribed = []
+        if config.LOGS_CHANNEL_ID not in subscribed:
+            watch._log(hackatime_watch.log_line(name, before, hours))
+        texts = {}  # one for the logs channel (only he reads it), one shared by all the others
+        for channel in subscribed:
+            to_him = channel == config.LOGS_CHANNEL_ID
+            try:
+                if to_him not in texts:
+                    texts[to_him] = sailors_log.compose(name, hours, to_him)
+                _deliver(channel, None, texts[to_him])
+            except Exception:  # noqa: BLE001
+                logger.exception("sailors log post failed for %s in %s", name, channel)
 
 
 def _run_hackatime_watcher() -> None:
@@ -437,6 +447,9 @@ def start_daily_scheduler() -> None:
     if hackatime.configured():
         threading.Thread(target=_run_hackatime_watcher, daemon=True).start()
     threading.Thread(target=_run_admin_watcher, daemon=True).start()
+    threading.Thread(target=parcels.run_forever, daemon=True).start()
+    # one-off timed mass invite (INVITE_AT + INVITE_USERS), a no-op when unset
+    threading.Thread(target=invite.run, daemon=True).start()
     threading.Thread(target=_send_release_notes, daemon=True).start()
     threading.Thread(target=_run_kiri_watcher, daemon=True).start()
     threading.Thread(target=_run_reminder_poller, daemon=True).start()

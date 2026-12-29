@@ -59,6 +59,63 @@ def messages_sent_today(user_id: str) -> int:
     return messages_sent_on(user_id, _today_str())
 
 
+BREAKDOWN_PAGE = 100
+BREAKDOWN_MAX_PAGES = 10
+
+
+def channel_breakdown(user_id: str, day: str | None = None) -> dict | None:
+    """how many messages `user_id` sent per channel on `day` (YYYY-MM-DD, default today).
+
+    searched as NOODLE'S OWN account, never with MATTHIAS_USER_TOKEN (that token only ever
+    reads a total, see _counting_client): so this covers what noodle can see (public
+    channels, its own dm with him). only each match's channel is read, never its text.
+
+    returns {"channels": [(label, count), ...] most first, "seen": n, "complete": bool},
+    or None if the search failed. real incident (dec 23): "which channel did i send the
+    most messages in today?" had no tool for it, so the model tried the 5-result search
+    tool, invented a `limit:1000` modifier (0 matches) and said search was "acting up"."""
+    day = day or _today_str()
+    query = f"from:<@{user_id}> on:{day}"
+    counts: dict[str, int] = {}
+    seen = 0
+    complete = False
+    try:
+        for page in range(1, BREAKDOWN_MAX_PAGES + 1):
+            resp = state.app.client.search_messages(
+                query=query, count=BREAKDOWN_PAGE, page=page, sort="timestamp",
+            )
+            if not resp.get("ok"):
+                logger.warning("channel breakdown search failed: %s", resp.get("error"))
+                return None
+            messages = resp.get("messages") or {}
+            matches = messages.get("matches") or []
+            for m in matches:
+                label = _channel_label(m.get("channel"))
+                counts[label] = counts.get(label, 0) + 1
+            seen += len(matches)
+            pages = ((messages.get("paging") or {}).get("pages")) or 1
+            if not matches or page >= pages:
+                complete = True
+                break
+    except Exception:  # noqa: BLE001
+        logger.exception("channel breakdown search failed")
+        return None
+    ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {"channels": ranked, "seen": seen, "complete": complete}
+
+
+def _channel_label(channel) -> str:
+    """a slack channel mention for a search match's channel, or a plain word for dms."""
+    if not isinstance(channel, dict):
+        return f"<#{channel}>" if channel else "somewhere unknown"
+    if channel.get("is_im") or channel.get("is_mpim"):
+        return "dms"
+    cid, name = channel.get("id"), channel.get("name")
+    if cid and name:
+        return f"<#{cid}|{name}>"
+    return f"<#{cid}>" if cid else "somewhere unknown"
+
+
 def _load_average_state() -> dict:
     try:
         data = json.loads(config.MESSAGE_AVERAGE_PATH.read_text())
