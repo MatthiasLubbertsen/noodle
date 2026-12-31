@@ -1134,7 +1134,11 @@ skips that piece, never breaks startup or a dm).
 - **github watcher** (`github_watch.py`, started only if `GITHUB_TOKEN` is
   set): each notification's facts also carry what actually happened (`github.subject_detail()`:
   pr/issue state, merged/closed, newest comment; best effort) so a pr you're subscribed to says
-  "merged" instead of "something changed". polls `/notifications` every `GITHUB_POLL_SECONDS`, DMs one message
+  "merged" instead of "something changed". a pr/issue in an archived repo says so too (`github.repo_archived()`,
+  also in the `github` tool's `repo` and `issue` actions). real incident (dec 31): hackclub/guides was archived shortly
+  after its open pr was closed, and the dm only said the pr was "manually closed" ("manual" is github's word for "he
+  subscribed to this thread", now spelled out by `REASON_WORDS`). archiving itself sends no notification, so a repo
+  archived after the dm went out isn't reported. polls `/notifications` every `GITHUB_POLL_SECONDS`, DMs one message
   per poll for notifications not yet reported (ignores `subscribed`, and anything on a pr he opened
   himself (`_is_own_pr()`, pr author == `GITHUB_USER`): those are marked seen without a dm; ci failures
   are their own `ci_activity` notifications and still come through), state in

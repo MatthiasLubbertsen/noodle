@@ -11,6 +11,9 @@ logger = logging.getLogger("noodle")
 # "subscribed" = merely watching a repo; far too noisy to dm about
 IGNORED_REASONS = {"subscribed"}
 MAX_LINES = 8
+# github's reason "manual" = he subscribed to that thread by hand. next to "closed" the bare
+# word reads as "manually closed", which is what a real dm said (dec 31)
+REASON_WORDS = {"manual": "he follows this thread"}
 
 
 def _load_seen() -> dict | None:
@@ -99,7 +102,7 @@ def format_facts(items: list[dict]) -> str:
         if n["reason"] == "ci_activity" and not n["subject"].get("url"):
             # a failed run's subject has no url: the actions page beats the repo's front page
             url = f"https://github.com/{repo}/actions"
-        reason = n["reason"].replace("_", " ")
+        reason = REASON_WORDS.get(n["reason"]) or n["reason"].replace("_", " ")
         detail = github.subject_detail(n)
         lines.append(f"- {repo}: {n['subject']['title']} ({reason}{'; now ' + detail if detail else ''}) {url}")
     if len(items) > MAX_LINES:
@@ -117,6 +120,8 @@ def compose_message(items: list[dict]) -> str:
         "your own voice, short and casual: what each one is and why it matters "
         "(review requested, ci failed, mention...). be concrete about what happened: say "
         "'merged' or 'closed' when the facts say so, never a vague 'something changed'. "
+        "when the facts say the whole repo is archived, lead with that: it matters more than "
+        "one pr or issue being closed, and is probably why it was. "
         "keep every link exactly as given. "
         "use ONLY these facts.\n\nfacts:\n" + facts,
         max_tokens=350,
