@@ -82,9 +82,22 @@ def subject_author(n: dict) -> str | None:
         return None
 
 
+ARCHIVED_NOTE = "the whole repo is archived (read-only)"
+
+
+def repo_archived(repo: str) -> bool:
+    """whether a repo ("owner/name") is archived. best effort: False when it can't be read."""
+    try:
+        return bool(_get(f"/repos/{repo}").get("archived"))
+    except Exception:  # noqa: BLE001
+        logger.debug("couldn't read whether %s is archived", repo, exc_info=True)
+        return False
+
+
 def subject_detail(n: dict) -> str:
     """what actually happened behind a notification, so the dm can say "pr merged" instead of
-    "something changed": the pr/issue state and its newest comment. best effort, "" on any failure."""
+    "something changed": the pr/issue state, whether its repo is archived, and its newest
+    comment. best effort, "" on any failure."""
     subject = n.get("subject") or {}
     parts = []
     try:
@@ -98,6 +111,8 @@ def subject_detail(n: dict) -> str:
                 parts.append("open, draft")
             else:
                 parts.append(s.get("state") or "")
+            if repo_archived(n["repository"]["full_name"]):
+                parts.append(ARCHIVED_NOTE)
         latest = subject.get("latest_comment_url")
         if latest and latest != subject.get("url"):
             c = _get(latest.removeprefix(API))
@@ -182,6 +197,8 @@ def _issue(repo: str, number) -> str:
         )
         files = _get(f"/repos/{repo}/pulls/{int(number)}/files", {"per_page": 30})
         lines += [f"  {f['filename']} (+{f['additions']} -{f['deletions']})" for f in files]
+    if repo_archived(repo):
+        lines.append(ARCHIVED_NOTE)
     comments = []
     if i.get("comments"):
         # comments come oldest first, so read the last page to show the newest ones
@@ -243,7 +260,8 @@ def query(action: str, repo: str | None = None, q: str | None = None, state: str
                 f"{r['full_name']} - {r.get('description') or 'no description'}\n"
                 f"language {r.get('language')}, {r['stargazers_count']} stars, {r['forks_count']} forks, "
                 f"{r['open_issues_count']} open issues+prs, default branch {r['default_branch']}, "
-                f"last push {r['pushed_at']}, {'private' if r['private'] else 'public'}, {r['html_url']}"
+                f"last push {r['pushed_at']}, {'private' if r['private'] else 'public'}"
+                f"{', ' + ARCHIVED_NOTE if r.get('archived') else ''}, {r['html_url']}"
             )
         if action == "repos":
             items = _get("/user/repos", {"affiliation": "owner", "sort": "pushed", "per_page": 30})

@@ -29,6 +29,46 @@ class SubjectDetailTests(unittest.TestCase):
             self.assertIn("now merged", github_watch.format_facts([_n()]))
 
 
+class ArchivedRepoTests(unittest.TestCase):
+    """real incident: hackclub/guides was archived, the dm only said a pr there was closed."""
+
+    PR = {"state": "closed", "merged": False}
+
+    def _get(self, repo):
+        def get(path, *_a, **_k):
+            if path == "/repos/a/b":
+                if isinstance(repo, Exception):
+                    raise repo
+                return repo
+            return self.PR
+        return mock.patch("bot.github._get", side_effect=get)
+
+    def test_archived_repo_is_in_the_facts(self):
+        with self._get({"archived": True}):
+            self.assertEqual(github.subject_detail(_n()), "closed (not merged); " + github.ARCHIVED_NOTE)
+            self.assertIn(github.ARCHIVED_NOTE, github_watch.format_facts([_n()]))
+
+    def test_normal_repo_says_nothing_about_it(self):
+        with self._get({"archived": False}):
+            self.assertEqual(github.subject_detail(_n()), "closed (not merged)")
+
+    def test_unreadable_repo_keeps_the_pr_state(self):
+        with self._get(OSError("down")):
+            self.assertEqual(github.subject_detail(_n()), "closed (not merged)")
+
+    def test_repo_action_says_archived(self):
+        repo = {"full_name": "a/b", "stargazers_count": 0, "forks_count": 0, "open_issues_count": 0,
+                "default_branch": "main", "pushed_at": "t", "private": False, "html_url": "u", "archived": True}
+        with self._get(repo), mock.patch("bot.github.configured", return_value=True):
+            self.assertIn(github.ARCHIVED_NOTE, github.query("repo", repo="a/b"))
+
+    def test_manual_reason_cannot_read_as_manually_closed(self):
+        with self._get({"archived": True}):
+            facts = github_watch.format_facts([{**_n(), "reason": "manual"}])
+        self.assertNotIn("manual", facts)
+        self.assertIn("he follows this thread", facts)
+
+
 class CommentCleanupTests(unittest.TestCase):
     def test_html_and_headings_are_gone_before_cutting(self):
         body = ('### Screenshots (demo data) for `ed84f424`\n<a href="https://raw.githubusercontent.com/x/01.png">'
